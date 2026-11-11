@@ -13,6 +13,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._urls import require_dns_label
 from .output_schemas import (
     ASSIGN_ROLE_TO_USER_OUTPUT,
     DELETE_USER_OUTPUT,
@@ -20,6 +21,8 @@ from .output_schemas import (
     LIST_ROLES_OUTPUT,
     LIST_USERS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
+from ...runtime._paths import segment
 
 
 @toolset(prefix='onelogin')
@@ -54,8 +57,8 @@ class OneLoginToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token or not subdomain:
-            raise ValueError('access_token and subdomain are required')
+        require(access_token=access_token, subdomain=subdomain)
+        require_dns_label(subdomain, name='subdomain')
         if region not in {'us', 'eu'}:
             raise ValueError('region must be us or eu')
         self.connection = connection
@@ -182,10 +185,7 @@ class OneLoginToolSet:
         params: dict[str, Any] = {'limit': limit}
         if fields is not None:
             params['fields'] = ','.join(fields)
-        if email is not None:
-            params['email'] = email
-        if cursor is not None:
-            params['cursor'] = cursor
+        params.update(without_none({'email': email, 'cursor': cursor}))
         response = self._client.get('/api/2/users', params=params)
         raw_users = self._coerce_results(response.json())
         summaries = [
@@ -197,12 +197,15 @@ class OneLoginToolSet:
         after_cursor = response.header('After-Cursor')
         before_cursor = response.header('Before-Cursor')
         total_count = response.header('Total-Count')
-        if after_cursor is not None:
-            result['after_cursor'] = after_cursor
-        if before_cursor is not None:
-            result['before_cursor'] = before_cursor
-        if total_count is not None:
-            result['total_count'] = total_count
+        result.update(
+            without_none(
+                {
+                    'after_cursor': after_cursor,
+                    'before_cursor': before_cursor,
+                    'total_count': total_count,
+                }
+            )
+        )
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -212,9 +215,8 @@ class OneLoginToolSet:
         Returns the raw user resource — includes custom attributes,
         role ids, group id, and all profile fields.
         """
-        if not user_id:
-            raise ValueError('user_id is required')
-        return self._client.get(f'/api/2/users/{user_id}').json()
+        require(user_id=user_id)
+        return self._client.get(f'/api/2/users/{segment(user_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_user(
@@ -232,19 +234,19 @@ class OneLoginToolSet:
         Returns the new user resource. Confirm the email with the user
         before calling.
         """
-        if not email:
-            raise ValueError('email is required')
-        body: dict[str, Any] = {'email': email}
-        if username is not None:
-            body['username'] = username
-        if firstname is not None:
-            body['firstname'] = firstname
-        if lastname is not None:
-            body['lastname'] = lastname
-        if password is not None:
-            body['password'] = password
-        if password_confirmation is not None:
-            body['password_confirmation'] = password_confirmation
+        require(email=email)
+        body: dict[str, Any] = {
+            'email': email,
+            **without_none(
+                {
+                    'username': username,
+                    'firstname': firstname,
+                    'lastname': lastname,
+                    'password': password,
+                    'password_confirmation': password_confirmation,
+                }
+            ),
+        }
         return self._client.post('/api/2/users', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -260,9 +262,8 @@ class OneLoginToolSet:
         the user first.
         """
         resolved_id = self._resolve_user_id(user_id)
-        if not body:
-            raise ValueError('body is required')
-        return self._client.put(f'/api/2/users/{resolved_id}', json=body).json()
+        require(body=body)
+        return self._client.put(f'/api/2/users/{segment(resolved_id)}', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     @tool_output(DELETE_USER_OUTPUT)
@@ -274,7 +275,7 @@ class OneLoginToolSet:
         ``{"user_id": ..., "deleted": True, "status": ...}``.
         """
         resolved_id = self._resolve_user_id(user_id)
-        response = self._client.delete(f'/api/2/users/{resolved_id}')
+        response = self._client.delete(f'/api/2/users/{segment(resolved_id)}')
         return {'user_id': resolved_id, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
@@ -289,7 +290,7 @@ class OneLoginToolSet:
         """
         resolved_id = self._resolve_user_id(user_id)
         return self._client.put(
-            f'/api/1/users/{resolved_id}/lock_user',
+            f'/api/1/users/{segment(resolved_id)}/lock_user',
             json={'locked_until': locked_until},
         ).json()
 
@@ -333,11 +334,10 @@ class OneLoginToolSet:
         Returns ``{"user_id": ..., "assigned_role_ids": [...]}``.
         """
         resolved_id = self._resolve_user_id(user_id)
-        if not role_ids:
-            raise ValueError('role_ids is required')
+        require(role_ids=role_ids)
         for role_id in role_ids:
             self._client.post(
-                f'/api/2/roles/{role_id}/users',
+                f'/api/2/roles/{segment(role_id)}/users',
                 json=[resolved_id],
             )
         return {'user_id': resolved_id, 'assigned_role_ids': list(role_ids)}
@@ -378,9 +378,9 @@ class OneLoginToolSet:
         ``per_page`` drive pagination. Returns the raw event payload.
         Useful for investigating sign-in failures and admin actions.
         """
-        params: dict[str, Any] = {'page': page, 'per_page': per_page}
-        if from_timestamp is not None:
-            params['from_timestamp'] = from_timestamp
-        if event_type_id is not None:
-            params['event_type_id'] = event_type_id
+        params: dict[str, Any] = {
+            'page': page,
+            'per_page': per_page,
+            **without_none({'from_timestamp': from_timestamp, 'event_type_id': event_type_id}),
+        }
         return self._client.get('/api/1/events', params=params).json()

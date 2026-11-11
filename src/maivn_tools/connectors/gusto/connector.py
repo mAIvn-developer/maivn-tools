@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_COMPANIES_OUTPUT, LIST_EMPLOYEES_OUTPUT
+from ...runtime._payloads import require
 
 _API_VERSION = '2026-02-01'
 
@@ -49,8 +51,7 @@ class GustoToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -145,9 +146,8 @@ class GustoToolSet:
 
         ``company_uuid`` is the raw Gusto company UUID.
         """
-        if not company_uuid:
-            raise ValueError('company_uuid is required')
-        return self._client.get(f'/v1/companies/{company_uuid}').json()
+        require(company_uuid=company_uuid)
+        return self._client.get(f'/v1/companies/{segment(company_uuid)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_EMPLOYEES_OUTPUT)
@@ -169,10 +169,9 @@ class GustoToolSet:
         ``include_ids=True``. ``per`` controls per-page size; pagination
         is via ``page``.
         """
-        if not company_uuid:
-            raise ValueError('company_uuid is required')
+        require(company_uuid=company_uuid)
         payload: Any = self._client.get(
-            f'/v1/companies/{company_uuid}/employees',
+            f'/v1/companies/{segment(company_uuid)}/employees',
             params={
                 'terminated': str(terminated).lower(),
                 'page': page,
@@ -199,9 +198,8 @@ class GustoToolSet:
         ``list_employees(include_ids=True)``. The UUID is an internal
         handle and should not appear in final answers.
         """
-        if not employee_uuid:
-            raise ValueError('employee_uuid is required')
-        return self._client.get(f'/v1/employees/{employee_uuid}').json()
+        require(employee_uuid=employee_uuid)
+        return self._client.get(f'/v1/employees/{segment(employee_uuid)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_employee(
@@ -216,10 +214,9 @@ class GustoToolSet:
 
         All four args are required. Confirm with the user before calling.
         """
-        if not company_uuid or not first_name or not last_name or not email:
-            raise ValueError('company_uuid, first_name, last_name, and email are required')
+        require(company_uuid=company_uuid, first_name=first_name, last_name=last_name, email=email)
         return self._client.post(
-            f'/v1/companies/{company_uuid}/employees',
+            f'/v1/companies/{segment(company_uuid)}/employees',
             json={
                 'first_name': first_name,
                 'last_name': last_name,
@@ -240,12 +237,13 @@ class GustoToolSet:
 
         Optionally filter by ``processing_statuses`` (e.g. ``["paid"]``).
         """
-        if not company_uuid:
-            raise ValueError('company_uuid is required')
+        require(company_uuid=company_uuid)
         params: dict[str, Any] = {'page': page, 'per': per}
         if processing_statuses is not None:
             params['processing_statuses'] = ','.join(processing_statuses)
-        return self._client.get(f'/v1/companies/{company_uuid}/payrolls', params=params).json()
+        return self._client.get(
+            f'/v1/companies/{segment(company_uuid)}/payrolls', params=params
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_payroll(
@@ -259,9 +257,10 @@ class GustoToolSet:
         Both UUIDs are raw Gusto handles. Returns the full payroll
         resource with line items.
         """
-        if not company_uuid or not payroll_uuid:
-            raise ValueError('company_uuid and payroll_uuid are required')
-        return self._client.get(f'/v1/companies/{company_uuid}/payrolls/{payroll_uuid}').json()
+        require(company_uuid=company_uuid, payroll_uuid=payroll_uuid)
+        return self._client.get(
+            f'/v1/companies/{segment(company_uuid)}/payrolls/{segment(payroll_uuid)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_pay_schedules(self, company_uuid: str) -> dict[str, Any]:
@@ -269,9 +268,8 @@ class GustoToolSet:
 
         Returns the raw Gusto pay-schedule list.
         """
-        if not company_uuid:
-            raise ValueError('company_uuid is required')
-        return self._client.get(f'/v1/companies/{company_uuid}/pay_schedules').json()
+        require(company_uuid=company_uuid)
+        return self._client.get(f'/v1/companies/{segment(company_uuid)}/pay_schedules').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_time_off_requests(
@@ -287,13 +285,12 @@ class GustoToolSet:
         Optionally filter by ``status`` (``pending``/``approved``/
         ``denied``).
         """
-        if not company_uuid:
-            raise ValueError('company_uuid is required')
+        require(company_uuid=company_uuid)
         params: dict[str, Any] = {'page': page, 'per': per}
         if status is not None:
             params['status'] = status
         return self._client.get(
-            f'/v1/companies/{company_uuid}/time_off_requests',
+            f'/v1/companies/{segment(company_uuid)}/time_off_requests',
             params=params,
         ).json()
 
@@ -303,6 +300,5 @@ class GustoToolSet:
 
         Returns the raw Gusto job list for that employee.
         """
-        if not employee_uuid:
-            raise ValueError('employee_uuid is required')
-        return self._client.get(f'/v1/employees/{employee_uuid}/jobs').json()
+        require(employee_uuid=employee_uuid)
+        return self._client.get(f'/v1/employees/{segment(employee_uuid)}/jobs').json()

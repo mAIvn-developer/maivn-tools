@@ -15,11 +15,13 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_BROADCASTS_OUTPUT,
     LIST_CAMPAIGNS_OUTPUT,
     LIST_SEGMENTS_OUTPUT,
 )
+from ...runtime._payloads import without_none
 
 
 @toolset(prefix='customerio')
@@ -167,7 +169,7 @@ class CustomerIOToolSet:
         if not customer_id:
             raise ValueError('customer_id must be a non-empty string')
         response = self._require_track().put(
-            f'/api/v1/customers/{customer_id}',
+            f'/api/v1/customers/{segment(customer_id)}',
             json=attributes or {},
         )
         return {'id': customer_id, 'status': response.status}
@@ -180,7 +182,7 @@ class CustomerIOToolSet:
         """
         if not customer_id:
             raise ValueError('customer_id must be a non-empty string')
-        response = self._require_track().delete(f'/api/v1/customers/{customer_id}')
+        response = self._require_track().delete(f'/api/v1/customers/{segment(customer_id)}')
         return {'id': customer_id, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -198,13 +200,12 @@ class CustomerIOToolSet:
         """
         if not customer_id or not name:
             raise ValueError('customer_id and name must be non-empty')
-        body: dict[str, Any] = {'name': name}
-        if data is not None:
-            body['data'] = data
-        if timestamp is not None:
-            body['timestamp'] = timestamp
+        body: dict[str, Any] = {
+            'name': name,
+            **without_none({'data': data, 'timestamp': timestamp}),
+        }
         response = self._require_track().post(
-            f'/api/v1/customers/{customer_id}/events',
+            f'/api/v1/customers/{segment(customer_id)}/events',
             json=body,
         )
         return {'customer_id': customer_id, 'name': name, 'status': response.status}
@@ -223,11 +224,10 @@ class CustomerIOToolSet:
         """
         if not name:
             raise ValueError('name must be a non-empty string')
-        body: dict[str, Any] = {'name': name}
-        if data is not None:
-            body['data'] = data
-        if anonymous_id is not None:
-            body['anonymous_id'] = anonymous_id
+        body: dict[str, Any] = {
+            'name': name,
+            **without_none({'data': data, 'anonymous_id': anonymous_id}),
+        }
         response = self._require_track().post('/api/v1/events', json=body)
         return {'name': name, 'status': response.status}
 
@@ -254,15 +254,15 @@ class CustomerIOToolSet:
             'transactional_message_id': transactional_message_id,
             'to': to,
             'identifiers': identifiers,
+            **without_none(
+                {
+                    'message_data': message_data,
+                    'from': from_address,
+                    'subject': subject,
+                    'body': body,
+                }
+            ),
         }
-        if message_data is not None:
-            payload['message_data'] = message_data
-        if from_address is not None:
-            payload['from'] = from_address
-        if subject is not None:
-            payload['subject'] = subject
-        if body is not None:
-            payload['body'] = body
         return self._require_app().post('/v1/send/email', json=payload).json()
 
     # MARK: - App API: segments, broadcasts, exports
@@ -329,17 +329,11 @@ class CustomerIOToolSet:
         Marked destructive — every recipient will receive the broadcast
         email. Always confirm with the user first.
         """
-        body: dict[str, Any] = {}
-        if ids is not None:
-            body['ids'] = ids
-        if emails is not None:
-            body['emails'] = emails
-        if data is not None:
-            body['data'] = data
+        body: dict[str, Any] = without_none({'ids': ids, 'emails': emails, 'data': data})
         return (
             self._require_app()
             .post(
-                f'/v1/campaigns/{broadcast_id}/triggers',
+                f'/v1/campaigns/{segment(broadcast_id)}/triggers',
                 json=body,
             )
             .json()
@@ -384,7 +378,9 @@ class CustomerIOToolSet:
         if not email and not customer_id:
             raise ValueError('provide email or customer_id')
         if customer_id is not None:
-            return self._require_app().get(f'/v1/customers/{customer_id}/attributes').json()
+            return (
+                self._require_app().get(f'/v1/customers/{segment(customer_id)}/attributes').json()
+            )
         assert email is not None
         return (
             self._require_app()

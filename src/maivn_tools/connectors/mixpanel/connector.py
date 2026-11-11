@@ -15,6 +15,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import FORM_CONTENT_TYPE, form_body, require, without_none
 
 # MARK: ToolSet
 
@@ -55,16 +56,12 @@ class MixpanelToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if (
-            not project_token
-            or not service_account_user
-            or not service_account_secret
-            or not project_id
-        ):
-            raise ValueError(
-                'project_token, service_account_user, '
-                'service_account_secret, and project_id are required'
-            )
+        require(
+            project_token=project_token,
+            service_account_user=service_account_user,
+            service_account_secret=service_account_secret,
+            project_id=project_id,
+        )
         if region not in {'US', 'EU'}:
             raise ValueError('region must be US or EU')
         self.connection = connection
@@ -110,8 +107,7 @@ class MixpanelToolSet:
         dict; ``distinct_id`` identifies the user. Returns ``{"status": 1,
         ...}`` on success.
         """
-        if not event or not properties:
-            raise ValueError('event and properties are required')
+        require(event=event, properties=properties)
         event_properties: dict[str, Any] = {**properties, 'token': self._project_token}
         if distinct_id is not None:
             event_properties['distinct_id'] = distinct_id
@@ -232,8 +228,7 @@ class MixpanelToolSet:
         property expression like ``"properties.region"``) to group results
         by that property. Returns the ``data`` payload.
         """
-        if not event or not from_date or not to_date:
-            raise ValueError('event, from_date, and to_date are required')
+        require(event=event, from_date=from_date, to_date=to_date)
         params: dict[str, Any] = {
             'project_id': self._project_id,
             'event': event,
@@ -263,8 +258,7 @@ class MixpanelToolSet:
         ``funnel_id`` must be an existing saved funnel in the project.
         Returns the funnel conversion payload.
         """
-        if not funnel_id or not from_date or not to_date:
-            raise ValueError('funnel_id, from_date, and to_date are required')
+        require(funnel_id=funnel_id, from_date=from_date, to_date=to_date)
         return cast(
             dict[str, Any],
             self._query.get(
@@ -296,19 +290,15 @@ class MixpanelToolSet:
         do ``event`` over the given date range. ``retention_type`` is
         ``birth`` or ``compounded``.
         """
-        if not from_date or not to_date:
-            raise ValueError('from_date and to_date are required')
+        require(from_date=from_date, to_date=to_date)
         params: dict[str, Any] = {
             'project_id': self._project_id,
             'from_date': from_date,
             'to_date': to_date,
             'retention_type': retention_type,
             'unit': unit,
+            **without_none({'born_event': born_event, 'event': event}),
         }
-        if born_event is not None:
-            params['born_event'] = born_event
-        if event is not None:
-            params['event'] = event
         return cast(
             dict[str, Any],
             self._query.get('/api/2.0/retention', params=params).json(),
@@ -329,8 +319,7 @@ class MixpanelToolSet:
         ranges yield big responses. Use ``where`` for server-side filters
         (e.g. ``"properties.k=='v'"``).
         """
-        if not from_date or not to_date:
-            raise ValueError('from_date and to_date are required')
+        require(from_date=from_date, to_date=to_date)
         params: dict[str, Any] = {
             'project_id': self._project_id,
             'from_date': from_date,
@@ -350,14 +339,13 @@ class MixpanelToolSet:
         Best for custom analytics not expressible via segmentation/funnels.
         Returns the script's return value as JSON.
         """
-        if not script:
-            raise ValueError('script is required')
+        require(script=script)
         return cast(
             dict[str, Any],
             self._query.post(
                 '/api/2.0/jql',
                 params={'project_id': self._project_id},
-                data=('script=' + script).encode(),
-                headers={'Content-Type': 'application/x-www-form-urlencoded'},
+                data=form_body({'script': script}),
+                headers={'Content-Type': FORM_CONTENT_TYPE},
             ).json(),
         )

@@ -25,6 +25,7 @@ from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.errors import ProviderError
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import as_list, without_none
 
 # MARK: - Constants
 
@@ -174,11 +175,6 @@ def _as_dict(value: object) -> dict[str, Any] | None:
     return cast('dict[str, Any]', value) if isinstance(value, dict) else None
 
 
-def _as_list(value: object) -> list[Any]:
-    """Return ``value`` as a ``list[Any]`` if it is a list, else an empty list."""
-    return cast('list[Any]', value) if isinstance(value, list) else []
-
-
 # MARK: - Errors
 
 
@@ -316,7 +312,7 @@ class SlackToolSet:
             return payload
 
         channels: list[dict[str, Any]] = []
-        raw_channels = _as_list(payload.get('channels', []) or [])
+        raw_channels = as_list(payload.get('channels', []) or [])
         for index, channel in enumerate(raw_channels, start=1):
             channel_obj = _as_dict(channel)
             if channel_obj is None:
@@ -374,19 +370,17 @@ class SlackToolSet:
         even when raw channel IDs are hidden.
         """
         resolved = self._resolve_channel(channel)
-        params: dict[str, Any] = {'channel': resolved, 'limit': limit}
-        if cursor is not None:
-            params['cursor'] = cursor
-        if oldest is not None:
-            params['oldest'] = oldest
-        if latest is not None:
-            params['latest'] = latest
+        params: dict[str, Any] = {
+            'channel': resolved,
+            'limit': limit,
+            **without_none({'cursor': cursor, 'oldest': oldest, 'latest': latest}),
+        }
         payload = self._call('GET', '/conversations.history', params=params)
         if not include_metadata:
             return payload
 
         summaries: list[dict[str, Any]] = []
-        raw_messages = _as_list(payload.get('messages', []) or [])
+        raw_messages = as_list(payload.get('messages', []) or [])
         for index, message in enumerate(raw_messages, start=1):
             message_obj = _as_dict(message)
             if message_obj is None:
@@ -438,13 +432,10 @@ class SlackToolSet:
         resolved = self._resolve_channel(channel)
         if not text and not blocks:
             raise ValueError('text or blocks must be supplied')
-        payload: dict[str, Any] = {'channel': resolved}
-        if text is not None:
-            payload['text'] = text
-        if blocks is not None:
-            payload['blocks'] = blocks
-        if thread_ts is not None:
-            payload['thread_ts'] = thread_ts
+        payload: dict[str, Any] = {
+            'channel': resolved,
+            **without_none({'text': text, 'blocks': blocks, 'thread_ts': thread_ts}),
+        }
         return self._call('POST', '/chat.postMessage', json=payload)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -486,7 +477,7 @@ class SlackToolSet:
             return payload
 
         messages_obj = _as_dict(payload.get('messages')) or {}
-        matches = _as_list(messages_obj.get('matches', []))
+        matches = as_list(messages_obj.get('matches', []))
         summaries: list[dict[str, Any]] = []
         for index, match in enumerate(matches, start=1):
             match_obj = _as_dict(match)
@@ -820,11 +811,11 @@ class SlackToolSet:
             raise ValueError('user must be non-empty')
         if not text and not blocks:
             raise ValueError('text or blocks must be supplied')
-        payload: dict[str, Any] = {'channel': resolved, 'user': user}
-        if text is not None:
-            payload['text'] = text
-        if blocks is not None:
-            payload['blocks'] = blocks
+        payload: dict[str, Any] = {
+            'channel': resolved,
+            'user': user,
+            **without_none({'text': text, 'blocks': blocks}),
+        }
         return self._call('POST', '/chat.postEphemeral', json=payload)
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -846,11 +837,11 @@ class SlackToolSet:
         resolved_ts = self._resolve_message_ts(ts)
         if not text and not blocks:
             raise ValueError('text or blocks must be supplied')
-        payload: dict[str, Any] = {'channel': resolved, 'ts': resolved_ts}
-        if text is not None:
-            payload['text'] = text
-        if blocks is not None:
-            payload['blocks'] = blocks
+        payload: dict[str, Any] = {
+            'channel': resolved,
+            'ts': resolved_ts,
+            **without_none({'text': text, 'blocks': blocks}),
+        }
         return self._call('POST', '/chat.update', json=payload)
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)

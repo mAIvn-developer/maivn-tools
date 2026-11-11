@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: ID coercion helpers
 
@@ -178,8 +180,7 @@ class AirbyteToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -278,7 +279,7 @@ class AirbyteToolSet:
         resolved_id = _coerce_id(source_id, 'source_id', 'sourceId', 'id')
         if not resolved_id:
             raise ValueError('source_id is required')
-        return self._client.get(f'/v1/sources/{resolved_id}').json()
+        return self._client.get(f'/v1/sources/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_source(
@@ -296,8 +297,7 @@ class AirbyteToolSet:
         ``postgres``, ``stripe``). ``configuration`` carries the
         source-type-specific connection fields.
         """
-        if not workspace_id or not name or not source_type:
-            raise ValueError('workspace_id, name, and source_type are required')
+        require(workspace_id=workspace_id, name=name, source_type=source_type)
         return self._client.post(
             '/v1/sources',
             json={
@@ -319,7 +319,7 @@ class AirbyteToolSet:
         resolved_id = _coerce_id(source_id, 'source_id', 'sourceId', 'id')
         if not resolved_id:
             raise ValueError('source_id is required')
-        response = self._client.delete(f'/v1/sources/{resolved_id}')
+        response = self._client.delete(f'/v1/sources/{segment(resolved_id)}')
         return {'source_id': resolved_id, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -407,7 +407,7 @@ class AirbyteToolSet:
         resolved_id = _coerce_id(connection_id, 'connection_id', 'connectionId', 'id')
         if not resolved_id:
             raise ValueError('connection_id is required')
-        return self._client.get(f'/v1/connections/{resolved_id}').json()
+        return self._client.get(f'/v1/connections/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_connection(
@@ -426,17 +426,13 @@ class AirbyteToolSet:
         settings; ``schedule`` controls cadence (e.g.
         ``{"scheduleType": "manual"}``).
         """
-        if not source_id or not destination_id or not name:
-            raise ValueError('source_id, destination_id, and name are required')
+        require(source_id=source_id, destination_id=destination_id, name=name)
         body: dict[str, Any] = {
             'sourceId': source_id,
             'destinationId': destination_id,
             'name': name,
+            **without_none({'configurations': configurations, 'schedule': schedule}),
         }
-        if configurations is not None:
-            body['configurations'] = configurations
-        if schedule is not None:
-            body['schedule'] = schedule
         return self._client.post('/v1/connections', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -492,11 +488,11 @@ class AirbyteToolSet:
         """
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'limit': limit, 'offset': offset}
-        if connection_id is not None:
-            params['connectionId'] = connection_id
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = {
+            'limit': limit,
+            'offset': offset,
+            **without_none({'connectionId': connection_id, 'status': status}),
+        }
         payload: dict[str, Any] = self._client.get('/v1/jobs', params=params).json()
         if raw:
             return payload
@@ -522,7 +518,7 @@ class AirbyteToolSet:
         resolved_id = _coerce_int_id(job_id, 'job_id', 'jobId', 'id')
         if not resolved_id:
             raise ValueError('job_id is required')
-        return self._client.get(f'/v1/jobs/{resolved_id}').json()
+        return self._client.get(f'/v1/jobs/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def cancel_job(self, job_id: Any) -> dict[str, Any]:
@@ -536,4 +532,4 @@ class AirbyteToolSet:
         resolved_id = _coerce_int_id(job_id, 'job_id', 'jobId', 'id')
         if not resolved_id:
             raise ValueError('job_id is required')
-        return self._client.delete(f'/v1/jobs/{resolved_id}').json()
+        return self._client.delete(f'/v1/jobs/{segment(resolved_id)}').json()

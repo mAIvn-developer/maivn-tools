@@ -13,6 +13,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -46,8 +47,7 @@ class MistralToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -83,19 +83,20 @@ class MistralToolSet:
         """
         if not model or not messages:
             raise ValueError('model and messages must be non-empty')
-        body: dict[str, Any] = {'model': model, 'messages': messages}
-        if temperature is not None:
-            body['temperature'] = temperature
-        if max_tokens is not None:
-            body['max_tokens'] = max_tokens
-        if tools is not None:
-            body['tools'] = tools
-        if tool_choice is not None:
-            body['tool_choice'] = tool_choice
-        if response_format is not None:
-            body['response_format'] = response_format
-        if random_seed is not None:
-            body['random_seed'] = random_seed
+        body: dict[str, Any] = {
+            'model': model,
+            'messages': messages,
+            **without_none(
+                {
+                    'temperature': temperature,
+                    'max_tokens': max_tokens,
+                    'tools': tools,
+                    'tool_choice': tool_choice,
+                    'response_format': response_format,
+                    'random_seed': random_seed,
+                }
+            ),
+        }
         return self._client.post('/v1/chat/completions', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -139,11 +140,8 @@ class MistralToolSet:
             'model': model,
             'prompt': prompt,
             'suffix': suffix,
+            **without_none({'max_tokens': max_tokens, 'temperature': temperature}),
         }
-        if max_tokens is not None:
-            body['max_tokens'] = max_tokens
-        if temperature is not None:
-            body['temperature'] = temperature
         return self._client.post('/v1/fim/completions', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

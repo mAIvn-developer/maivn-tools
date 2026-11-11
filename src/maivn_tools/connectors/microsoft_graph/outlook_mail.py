@@ -12,8 +12,11 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpTransport
+from ...runtime._ids import text_id_from
+from ...runtime._paths import checked_segment, segment
 from ._shared import GRAPH_API_URL, TokenSource, make_graph_client
 from .output_schemas import LIST_FOLDERS_OUTPUT, LIST_MESSAGES_OUTPUT
+from ...runtime._payloads import without_none
 
 _DEFAULT_MESSAGE_SELECT = 'id,subject,from,toRecipients,receivedDateTime,bodyPreview,isRead'
 _DEFAULT_FOLDER_LIST_TOP = 25
@@ -68,7 +71,7 @@ class OutlookMailToolSet:
         if not user:
             raise ValueError('user must be a non-empty string')
         self.connection = connection
-        self._user = user
+        self._user = checked_segment(user)
         self._client = make_graph_client(token, transport=transport, base_url=base_url)
 
     # MARK: - Tools
@@ -148,10 +151,7 @@ class OutlookMailToolSet:
         params: dict[str, Any] = {'$top': top}
         if search is not None:
             params['$search'] = f'"{search}"' if not search.startswith('"') else search
-        if filter is not None:
-            params['$filter'] = filter
-        if select is not None:
-            params['$select'] = select
+        params.update(without_none({'$filter': filter, '$select': select}))
         if order_by is not None and search is None:
             # $orderby cannot combine with $search in Graph.
             params['$orderby'] = order_by
@@ -173,7 +173,7 @@ class OutlookMailToolSet:
         automatically).
         """
         resolved = _extract_message_id(message_id)
-        return self._client.get(self._user_path(f'/messages/{resolved}')).json()
+        return self._client.get(self._user_path(f'/messages/{segment(resolved)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def send_email(
@@ -229,7 +229,7 @@ class OutlookMailToolSet:
         resolved_message = _extract_message_id(message_id)
         resolved_folder = _extract_folder_id(destination_folder_id)
         return self._client.post(
-            self._user_path(f'/messages/{resolved_message}/move'),
+            self._user_path(f'/messages/{segment(resolved_message)}/move'),
             json={'destinationId': resolved_folder},
         ).json()
 
@@ -242,7 +242,7 @@ class OutlookMailToolSet:
         string or a message dict from a list response.
         """
         resolved = _extract_message_id(message_id)
-        response = self._client.delete(self._user_path(f'/messages/{resolved}'))
+        response = self._client.delete(self._user_path(f'/messages/{segment(resolved)}'))
         return {'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -254,7 +254,7 @@ class OutlookMailToolSet:
         resolved_message = _extract_message_id(message_id)
         resolved_folder = _extract_folder_id(destination_folder_id)
         return self._client.post(
-            self._user_path(f'/messages/{resolved_message}/copy'),
+            self._user_path(f'/messages/{segment(resolved_message)}/copy'),
             json={'destinationId': resolved_folder},
         ).json()
 
@@ -269,7 +269,7 @@ class OutlookMailToolSet:
             raise ValueError('patch must contain at least one field')
         resolved = _extract_message_id(message_id)
         return self._client.patch(
-            self._user_path(f'/messages/{resolved}'),
+            self._user_path(f'/messages/{segment(resolved)}'),
             json=patch,
         ).json()
 
@@ -314,7 +314,7 @@ class OutlookMailToolSet:
         resolved = _extract_message_id(message_id)
         suffix = '/replyAll' if reply_all else '/reply'
         response = self._client.post(
-            self._user_path(f'/messages/{resolved}{suffix}'),
+            self._user_path(f'/messages/{segment(resolved)}{suffix}'),
             json={'comment': comment},
         )
         return {'replied': True, 'reply_all': reply_all, 'status': response.status}
@@ -338,7 +338,7 @@ class OutlookMailToolSet:
             'toRecipients': _addresses(to),
         }
         response = self._client.post(
-            self._user_path(f'/messages/{resolved}/forward'),
+            self._user_path(f'/messages/{segment(resolved)}/forward'),
             json=payload,
         )
         return {'forwarded': True, 'status': response.status}
@@ -350,7 +350,9 @@ class OutlookMailToolSet:
         ``message_id`` accepts a raw ID string or a message dict.
         """
         resolved = _extract_message_id(message_id)
-        return self._client.get(self._user_path(f'/messages/{resolved}/attachments')).json()
+        return self._client.get(
+            self._user_path(f'/messages/{segment(resolved)}/attachments')
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_attachment(self, message_id: Any, attachment_id: str) -> dict[str, Any]:
@@ -364,7 +366,7 @@ class OutlookMailToolSet:
             raise ValueError('attachment_id must be non-empty')
         resolved = _extract_message_id(message_id)
         return self._client.get(
-            self._user_path(f'/messages/{resolved}/attachments/{attachment_id}')
+            self._user_path(f'/messages/{segment(resolved)}/attachments/{segment(attachment_id)}')
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -391,7 +393,7 @@ class OutlookMailToolSet:
             'contentBytes': content_base64,
         }
         return self._client.post(
-            self._user_path(f'/messages/{resolved}/attachments'),
+            self._user_path(f'/messages/{segment(resolved)}/attachments'),
             json=payload,
         ).json()
 
@@ -441,7 +443,7 @@ class OutlookMailToolSet:
         by :meth:`create_draft`.
         """
         resolved = _extract_message_id(message_id)
-        response = self._client.post(self._user_path(f'/messages/{resolved}/send'))
+        response = self._client.post(self._user_path(f'/messages/{segment(resolved)}/send'))
         return {'sent': True, 'status': response.status}
 
     # MARK: - Folders
@@ -454,7 +456,7 @@ class OutlookMailToolSet:
         :meth:`list_folders` (with ``include_ids=True``).
         """
         resolved = _extract_folder_id(folder_id)
-        return self._client.get(self._user_path(f'/mailFolders/{resolved}')).json()
+        return self._client.get(self._user_path(f'/mailFolders/{segment(resolved)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_MESSAGES_OUTPUT)
@@ -482,15 +484,12 @@ class OutlookMailToolSet:
         if top < 1 or top > 1000:
             raise ValueError('top must be between 1 and 1000')
         resolved = _extract_folder_id(folder_id)
-        params: dict[str, Any] = {'$top': top}
-        if filter is not None:
-            params['$filter'] = filter
-        if select is not None:
-            params['$select'] = select
-        if order_by is not None:
-            params['$orderby'] = order_by
+        params: dict[str, Any] = {
+            '$top': top,
+            **without_none({'$filter': filter, '$select': select, '$orderby': order_by}),
+        }
         payload: dict[str, Any] = self._client.get(
-            self._user_path(f'/mailFolders/{resolved}/messages'),
+            self._user_path(f'/mailFolders/{segment(resolved)}/messages'),
             params=params,
         ).json()
         if not include_metadata:
@@ -514,7 +513,7 @@ class OutlookMailToolSet:
         suffix = '/mailFolders'
         if parent_folder_id is not None:
             resolved = _extract_folder_id(parent_folder_id)
-            suffix = f'/mailFolders/{resolved}/childFolders'
+            suffix = f'/mailFolders/{segment(resolved)}/childFolders'
         return self._client.post(
             self._user_path(suffix),
             json={'displayName': display_name},
@@ -530,7 +529,7 @@ class OutlookMailToolSet:
             raise ValueError('patch must contain at least one field')
         resolved = _extract_folder_id(folder_id)
         return self._client.patch(
-            self._user_path(f'/mailFolders/{resolved}'),
+            self._user_path(f'/mailFolders/{segment(resolved)}'),
             json=patch,
         ).json()
 
@@ -542,7 +541,7 @@ class OutlookMailToolSet:
         Destructive — confirm with the user first.
         """
         resolved = _extract_folder_id(folder_id)
-        self._client.delete(self._user_path(f'/mailFolders/{resolved}'))
+        self._client.delete(self._user_path(f'/mailFolders/{segment(resolved)}'))
         return {'id': resolved, 'deleted': True}
 
     # MARK: - Rules & categories
@@ -554,7 +553,9 @@ class OutlookMailToolSet:
     ) -> dict[str, Any]:
         """List message rules attached to ``folder_id`` (defaults to Inbox)."""
         resolved = _extract_folder_id(folder_id)
-        return self._client.get(self._user_path(f'/mailFolders/{resolved}/messageRules')).json()
+        return self._client.get(
+            self._user_path(f'/mailFolders/{segment(resolved)}/messageRules')
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_mail_rule(
@@ -567,7 +568,7 @@ class OutlookMailToolSet:
             raise ValueError('rule must not be empty')
         resolved = _extract_folder_id(folder_id)
         return self._client.post(
-            self._user_path(f'/mailFolders/{resolved}/messageRules'),
+            self._user_path(f'/mailFolders/{segment(resolved)}/messageRules'),
             json=rule,
         ).json()
 
@@ -584,7 +585,9 @@ class OutlookMailToolSet:
         if not rule_id:
             raise ValueError('rule_id must be a non-empty string')
         resolved = _extract_folder_id(folder_id)
-        self._client.delete(self._user_path(f'/mailFolders/{resolved}/messageRules/{rule_id}'))
+        self._client.delete(
+            self._user_path(f'/mailFolders/{segment(resolved)}/messageRules/{segment(rule_id)}')
+        )
         return {'id': rule_id, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -714,15 +717,10 @@ def _extract_folder_id(candidate: Any) -> str:
     ``sentitems``, ``deleteditems``, ``junkemail``, ``outbox``,
     ``archive``).
     """
-    if isinstance(candidate, str):
-        if not candidate:
-            raise ValueError('folder_id must be a non-empty string')
-        return candidate
-    if isinstance(candidate, dict):
-        candidate_dict: dict[str, Any] = cast(dict[str, Any], candidate)
-        for key in ('folder_id', 'id'):
-            value: Any = candidate_dict.get(key)
-            if isinstance(value, str) and value:
-                return value
-        raise ValueError("folder dict must contain a non-empty 'folder_id' or 'id'")
-    raise ValueError('folder_id must be a string or dict with an id')
+    return text_id_from(
+        candidate,
+        ('folder_id', 'id'),
+        'folder_id must be a string or dict with an id',
+        empty='folder_id must be a non-empty string',
+        missing="folder dict must contain a non-empty 'folder_id' or 'id'",
+    )

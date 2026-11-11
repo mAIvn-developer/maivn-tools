@@ -12,7 +12,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_SOURCES_OUTPUT
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
 
@@ -107,8 +109,7 @@ class StitchToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         if region not in {'na', 'eu'}:
             raise ValueError('region must be na or eu')
         self.connection = connection
@@ -176,7 +177,7 @@ class StitchToolSet:
         resolved_id = _coerce_int_id(source_id, 'source_id', 'id')
         if not resolved_id:
             raise ValueError('source_id is required')
-        return self._client.get(f'/v4/sources/{resolved_id}').json()
+        return self._client.get(f'/v4/sources/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_source(
@@ -192,8 +193,7 @@ class StitchToolSet:
         ``type`` is a Stitch source type (e.g. ``"platform.postgres"``);
         ``properties`` carries the source-type-specific connection fields.
         """
-        if not type or not display_name:
-            raise ValueError('type and display_name are required')
+        require(type=type, display_name=display_name)
         body: dict[str, Any] = {'type': type, 'display_name': display_name}
         if properties is not None:
             body['properties'] = properties
@@ -216,14 +216,12 @@ class StitchToolSet:
         resolved_id = _coerce_int_id(source_id, 'source_id', 'id')
         if not resolved_id:
             raise ValueError('source_id is required')
-        body: dict[str, Any] = {}
-        if display_name is not None:
-            body['display_name'] = display_name
-        if properties is not None:
-            body['properties'] = properties
+        body: dict[str, Any] = without_none(
+            {'display_name': display_name, 'properties': properties}
+        )
         if not body:
             raise ValueError('at least one update field is required')
-        return self._client.put(f'/v4/sources/{resolved_id}', json=body).json()
+        return self._client.put(f'/v4/sources/{segment(resolved_id)}', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_source(self, source_id: Any) -> dict[str, Any]:
@@ -236,7 +234,7 @@ class StitchToolSet:
         resolved_id = _coerce_int_id(source_id, 'source_id', 'id')
         if not resolved_id:
             raise ValueError('source_id is required')
-        response = self._client.delete(f'/v4/sources/{resolved_id}')
+        response = self._client.delete(f'/v4/sources/{segment(resolved_id)}')
         return {'source_id': resolved_id, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -249,7 +247,7 @@ class StitchToolSet:
         resolved_id = _coerce_int_id(source_id, 'source_id', 'id')
         if not resolved_id:
             raise ValueError('source_id is required')
-        return self._client.get(f'/v4/sources/{resolved_id}/streams').json()
+        return self._client.get(f'/v4/sources/{segment(resolved_id)}/streams').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_stream(
@@ -271,7 +269,7 @@ class StitchToolSet:
         if not resolved_source_id or not tap_stream_id or not metadata:
             raise ValueError('source_id, tap_stream_id, and metadata are required')
         return self._client.put(
-            f'/v4/sources/{resolved_source_id}/streams/metadata',
+            f'/v4/sources/{segment(resolved_source_id)}/streams/metadata',
             json={'streams': [{'tap_stream_id': tap_stream_id, 'metadata': metadata}]},
         ).json()
 
@@ -295,7 +293,7 @@ class StitchToolSet:
         resolved_id = _coerce_int_id(source_id, 'source_id', 'id')
         if not resolved_id:
             raise ValueError('source_id is required')
-        return self._client.post(f'/v4/sources/{resolved_id}/sync').json()
+        return self._client.post(f'/v4/sources/{segment(resolved_id)}/sync').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_replication_summary(
@@ -311,4 +309,4 @@ class StitchToolSet:
         resolved_id = _coerce_int_id(source_id, 'source_id', 'id')
         if not resolved_id:
             raise ValueError('source_id is required')
-        return self._client.get(f'/v4/sources/{resolved_id}/last-connection-check').json()
+        return self._client.get(f'/v4/sources/{segment(resolved_id)}/last-connection-check').json()

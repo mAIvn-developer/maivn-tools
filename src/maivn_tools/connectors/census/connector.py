@@ -13,6 +13,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_DESTINATIONS_OUTPUT,
     LIST_MODELS_OUTPUT,
@@ -20,6 +21,7 @@ from .output_schemas import (
     LIST_SYNC_RUNS_OUTPUT,
     LIST_SYNCS_OUTPUT,
 )
+from ...runtime._payloads import require
 
 # MARK: Helpers
 
@@ -190,8 +192,7 @@ class CensusToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not secret_token:
-            raise ValueError('secret_token is required')
+        require(secret_token=secret_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -249,7 +250,7 @@ class CensusToolSet:
         resolved_id = _coerce_int_id(source_id, 'source_id', 'id')
         if not resolved_id:
             raise ValueError('source_id is required')
-        return self._client.get(f'/api/v1/sources/{resolved_id}').json()
+        return self._client.get(f'/api/v1/sources/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_DESTINATIONS_OUTPUT)
@@ -331,7 +332,7 @@ class CensusToolSet:
         resolved_id = _coerce_int_id(model_id, 'model_id', 'id')
         if not resolved_id:
             raise ValueError('model_id is required')
-        return self._client.get(f'/api/v1/models/{resolved_id}').json()
+        return self._client.get(f'/api/v1/models/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_SYNCS_OUTPUT)
@@ -383,7 +384,7 @@ class CensusToolSet:
         resolved_id = _coerce_int_id(sync_id, 'sync_id', 'id')
         if not resolved_id:
             raise ValueError('sync_id is required')
-        return self._client.get(f'/api/v1/syncs/{resolved_id}').json()
+        return self._client.get(f'/api/v1/syncs/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def trigger_sync(
@@ -405,7 +406,7 @@ class CensusToolSet:
         if not resolved_id:
             raise ValueError('sync_id is required')
         return self._client.post(
-            f'/api/v1/syncs/{resolved_id}/trigger',
+            f'/api/v1/syncs/{segment(resolved_id)}/trigger',
             params={'force_full_sync': force_full_sync},
         ).json()
 
@@ -443,7 +444,7 @@ class CensusToolSet:
             'per_page': per_page,
         }
         payload: dict[str, Any] = self._client.get(
-            f'/api/v1/syncs/{resolved_sync_id}/sync_runs', params=params
+            f'/api/v1/syncs/{segment(resolved_sync_id)}/sync_runs', params=params
         ).json()
         if raw:
             return payload
@@ -470,4 +471,4 @@ class CensusToolSet:
         resolved_id = _coerce_int_id(sync_run_id, 'sync_run_id', 'run_id', 'id')
         if not resolved_id:
             raise ValueError('sync_run_id is required')
-        return self._client.get(f'/api/v1/sync_runs/{resolved_id}').json()
+        return self._client.get(f'/api/v1/sync_runs/{segment(resolved_id)}').json()

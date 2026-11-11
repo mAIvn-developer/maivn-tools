@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_PROJECTS_OUTPUT, SEARCH_ISSUES_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='jira')
@@ -59,12 +61,9 @@ class JiraToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not base_url:
-            raise ValueError('base_url is required')
-        if not email:
-            raise ValueError('email is required')
-        if not api_token:
-            raise ValueError('api_token is required')
+        require(base_url=base_url)
+        require(email=email)
+        require(api_token=api_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -124,11 +123,8 @@ class JiraToolSet:
         payload: dict[str, Any] = {
             'jql': jql,
             'maxResults': max_results,
+            **without_none({'nextPageToken': next_page_token, 'fields': fields}),
         }
-        if next_page_token is not None:
-            payload['nextPageToken'] = next_page_token
-        if fields is not None:
-            payload['fields'] = fields
         response: dict[str, Any] = self._client.post('/rest/api/3/search/jql', json=payload).json()
         if not include_metadata:
             return response
@@ -162,7 +158,7 @@ class JiraToolSet:
         params: dict[str, Any] | None = None
         if fields is not None:
             params = {'fields': ','.join(fields)}
-        return self._client.get(f'/rest/api/3/issue/{resolved}', params=params).json()
+        return self._client.get(f'/rest/api/3/issue/{segment(resolved)}', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_issue(
@@ -194,7 +190,7 @@ class JiraToolSet:
             'issuetype': {'name': issue_type},
         }
         if description is not None:
-            fields['description'] = description
+            fields['description'] = _adf(description)
         if assignee_account_id is not None:
             fields['assignee'] = {'accountId': assignee_account_id}
         if labels is not None:
@@ -213,7 +209,9 @@ class JiraToolSet:
         resolved = self._extract_issue_key(issue_key)
         if not fields:
             raise ValueError('fields must be a non-empty dict')
-        response = self._client.put(f'/rest/api/3/issue/{resolved}', json={'fields': fields})
+        response = self._client.put(
+            f'/rest/api/3/issue/{segment(resolved)}', json={'fields': fields}
+        )
         return {'updated': True, 'key': resolved, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -227,8 +225,8 @@ class JiraToolSet:
         if not body:
             raise ValueError('body must be a non-empty string')
         return self._client.post(
-            f'/rest/api/3/issue/{resolved}/comment',
-            json={'body': body},
+            f'/rest/api/3/issue/{segment(resolved)}/comment',
+            json={'body': _adf(body)},
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -243,7 +241,7 @@ class JiraToolSet:
         if not transition_id:
             raise ValueError('transition_id must be a non-empty string')
         response = self._client.post(
-            f'/rest/api/3/issue/{resolved}/transitions',
+            f'/rest/api/3/issue/{segment(resolved)}/transitions',
             json={'transition': {'id': transition_id}},
         )
         return {'transitioned': True, 'key': resolved, 'status': response.status}
@@ -257,7 +255,7 @@ class JiraToolSet:
         the key string or a dict/list from :meth:`search_issues`.
         """
         resolved = self._extract_issue_key(issue_key)
-        return self._client.get(f'/rest/api/3/issue/{resolved}/transitions').json()
+        return self._client.get(f'/rest/api/3/issue/{segment(resolved)}/transitions').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_issue(self, issue_key: Any, *, delete_subtasks: bool = False) -> dict[str, Any]:
@@ -269,7 +267,7 @@ class JiraToolSet:
         """
         resolved = self._extract_issue_key(issue_key)
         self._client.delete(
-            f'/rest/api/3/issue/{resolved}',
+            f'/rest/api/3/issue/{segment(resolved)}',
             params={'deleteSubtasks': str(delete_subtasks).lower()},
         )
         return {'key': resolved, 'deleted': True}
@@ -288,7 +286,7 @@ class JiraToolSet:
         """
         resolved = self._extract_issue_key(issue_key)
         response = self._client.put(
-            f'/rest/api/3/issue/{resolved}/assignee',
+            f'/rest/api/3/issue/{segment(resolved)}/assignee',
             json={'accountId': account_id},
         )
         return {'assigned': True, 'key': resolved, 'status': response.status}
@@ -310,7 +308,7 @@ class JiraToolSet:
         """
         resolved = self._extract_issue_key(issue_key)
         return self._client.get(
-            f'/rest/api/3/issue/{resolved}/comment',
+            f'/rest/api/3/issue/{segment(resolved)}/comment',
             params={'startAt': start_at, 'maxResults': max_results},
         ).json()
 
@@ -326,8 +324,8 @@ class JiraToolSet:
         if not comment_id or not body:
             raise ValueError('comment_id and body must be non-empty')
         return self._client.put(
-            f'/rest/api/3/issue/{resolved}/comment/{comment_id}',
-            json={'body': body},
+            f'/rest/api/3/issue/{segment(resolved)}/comment/{segment(comment_id)}',
+            json={'body': _adf(body)},
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -339,7 +337,7 @@ class JiraToolSet:
         resolved = self._extract_issue_key(issue_key)
         if not comment_id:
             raise ValueError('comment_id must be a non-empty string')
-        self._client.delete(f'/rest/api/3/issue/{resolved}/comment/{comment_id}')
+        self._client.delete(f'/rest/api/3/issue/{segment(resolved)}/comment/{segment(comment_id)}')
         return {'id': comment_id, 'deleted': True}
 
     # MARK: - Worklog
@@ -355,7 +353,7 @@ class JiraToolSet:
         """List worklog entries for an issue."""
         resolved = self._extract_issue_key(issue_key)
         return self._client.get(
-            f'/rest/api/3/issue/{resolved}/worklog',
+            f'/rest/api/3/issue/{segment(resolved)}/worklog',
             params={'startAt': start_at, 'maxResults': max_results},
         ).json()
 
@@ -372,13 +370,14 @@ class JiraToolSet:
         resolved = self._extract_issue_key(issue_key)
         if not time_spent:
             raise ValueError('time_spent must be a non-empty string')
-        payload: dict[str, Any] = {'timeSpent': time_spent}
-        if comment is not None:
-            payload['comment'] = comment
-        if started is not None:
-            payload['started'] = started
+        payload: dict[str, Any] = {
+            'timeSpent': time_spent,
+            **without_none(
+                {'comment': None if comment is None else _adf(comment), 'started': started}
+            ),
+        }
         return self._client.post(
-            f'/rest/api/3/issue/{resolved}/worklog',
+            f'/rest/api/3/issue/{segment(resolved)}/worklog',
             json=payload,
         ).json()
 
@@ -413,7 +412,7 @@ class JiraToolSet:
         """
         if not link_id:
             raise ValueError('link_id must be a non-empty string')
-        self._client.delete(f'/rest/api/3/issueLink/{link_id}')
+        self._client.delete(f'/rest/api/3/issueLink/{segment(link_id)}')
         return {'id': link_id, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -436,7 +435,7 @@ class JiraToolSet:
         """
         if not attachment_id:
             raise ValueError('attachment_id must be a non-empty string')
-        self._client.delete(f'/rest/api/3/attachment/{attachment_id}')
+        self._client.delete(f'/rest/api/3/attachment/{segment(attachment_id)}')
         return {'id': attachment_id, 'deleted': True}
 
     # MARK: - Projects, users, statuses
@@ -503,7 +502,7 @@ class JiraToolSet:
         """Return a project by key."""
         if not project_key:
             raise ValueError('project_key must be a non-empty string')
-        return self._client.get(f'/rest/api/3/project/{project_key}').json()
+        return self._client.get(f'/rest/api/3/project/{segment(project_key)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_issue_types(self, project_key: str) -> dict[str, Any]:
@@ -517,7 +516,9 @@ class JiraToolSet:
         """
         if not project_key:
             raise ValueError('project_key must be a non-empty string')
-        return self._client.get(f'/rest/api/3/issue/createmeta/{project_key}/issuetypes').json()
+        return self._client.get(
+            f'/rest/api/3/issue/createmeta/{segment(project_key)}/issuetypes'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_user(self, account_id: str) -> dict[str, Any]:
@@ -580,11 +581,11 @@ class JiraToolSet:
         max_results: int = 50,
     ) -> dict[str, Any]:
         """List boards (Jira Agile API)."""
-        params: dict[str, Any] = {'startAt': start_at, 'maxResults': max_results}
-        if type is not None:
-            params['type'] = type
-        if project_key is not None:
-            params['projectKeyOrId'] = project_key
+        params: dict[str, Any] = {
+            'startAt': start_at,
+            'maxResults': max_results,
+            **without_none({'type': type, 'projectKeyOrId': project_key}),
+        }
         return self._client.get('/rest/agile/1.0/board', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -601,21 +602,21 @@ class JiraToolSet:
         if state is not None:
             params['state'] = state
         return self._client.get(
-            f'/rest/agile/1.0/board/{board_id}/sprint',
+            f'/rest/agile/1.0/board/{segment(board_id)}/sprint',
             params=params,
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_sprint(self, sprint_id: int) -> dict[str, Any]:
         """Return one sprint by ID."""
-        return self._client.get(f'/rest/agile/1.0/sprint/{sprint_id}').json()
+        return self._client.get(f'/rest/agile/1.0/sprint/{segment(sprint_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_versions(self, project_key: str) -> list[dict[str, Any]]:
         """List versions defined on a project."""
         if not project_key:
             raise ValueError('project_key must be a non-empty string')
-        return self._client.get(f'/rest/api/3/project/{project_key}/versions').json()
+        return self._client.get(f'/rest/api/3/project/{segment(project_key)}/versions').json()
 
     # MARK: - Internal
 
@@ -694,3 +695,22 @@ class JiraToolSet:
                 except ValueError:
                     continue
         raise ValueError(f'could not extract Jira issue key from: {candidate!r}')
+
+
+def _adf(value: object) -> object:
+    """Return Jira Cloud v3's Atlassian Document Format for plain text.
+
+    Each non-empty line becomes a paragraph with one text node (Atlassian's
+    minimal document). A value that is already a document (a dict) passes
+    through unchanged.
+    """
+    if isinstance(value, dict):
+        return cast('dict[str, Any]', value)
+    lines = [line for line in str(value).splitlines() if line.strip()]
+    return {
+        'type': 'doc',
+        'version': 1,
+        'content': [
+            {'type': 'paragraph', 'content': [{'type': 'text', 'text': line}]} for line in lines
+        ],
+    }

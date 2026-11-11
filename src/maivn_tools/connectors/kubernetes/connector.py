@@ -26,6 +26,9 @@ from .output_schemas import (
     LIST_PODS_OUTPUT,
     LIST_SERVICES_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
+from ...runtime._paths import path_segments, segment
+from ...runtime._urls import require_https_base_url
 
 # MARK: Constants
 
@@ -150,12 +153,11 @@ class KubernetesToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_server:
-            raise ValueError('api_server is required')
+        require(api_server=api_server)
         self.connection = connection
         auth = BearerTokenAuth(token) if token else NoAuth()
         self._client = HttpClient(
-            base_url=api_server.rstrip('/'),
+            base_url=require_https_base_url(api_server, name='api_server').rstrip('/'),
             auth=auth,
             transport=transport,
             default_headers={
@@ -231,12 +233,11 @@ class KubernetesToolSet:
             raise ValueError('limit must be between 1 and 1000')
         if include_metadata:
             limit = min(limit, _SUMMARY_MAX)
-        path = f'/api/v1/namespaces/{namespace}/pods' if namespace else '/api/v1/pods'
-        params: dict[str, Any] = {'limit': limit}
-        if label_selector is not None:
-            params['labelSelector'] = label_selector
-        if field_selector is not None:
-            params['fieldSelector'] = field_selector
+        path = f'/api/v1/namespaces/{segment(namespace)}/pods' if namespace else '/api/v1/pods'
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'labelSelector': label_selector, 'fieldSelector': field_selector}),
+        }
         payload: dict[str, Any] = self._client.get(path, params=params).json()
         if not include_metadata:
             return payload
@@ -259,9 +260,10 @@ class KubernetesToolSet:
         ``namespace`` and ``name`` are the user-facing pod identifiers
         (e.g. from ``list_pods``).
         """
-        if not namespace or not name:
-            raise ValueError('namespace and name are required')
-        pod: dict[str, Any] = self._client.get(f'/api/v1/namespaces/{namespace}/pods/{name}').json()
+        require(namespace=namespace, name=name)
+        pod: dict[str, Any] = self._client.get(
+            f'/api/v1/namespaces/{segment(namespace)}/pods/{segment(name)}'
+        ).json()
         return pod
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -281,19 +283,14 @@ class KubernetesToolSet:
         a specific container in a multi-container pod, ``previous=True``
         to read the previous instance's logs (useful after a crash).
         """
-        if not namespace or not name:
-            raise ValueError('namespace and name are required')
-        params: dict[str, Any] = {}
-        if container is not None:
-            params['container'] = container
-        if tail_lines is not None:
-            params['tailLines'] = tail_lines
-        if since_seconds is not None:
-            params['sinceSeconds'] = since_seconds
+        require(namespace=namespace, name=name)
+        params: dict[str, Any] = without_none(
+            {'container': container, 'tailLines': tail_lines, 'sinceSeconds': since_seconds}
+        )
         if previous:
             params['previous'] = 'true'
         response = self._client.get(
-            f'/api/v1/namespaces/{namespace}/pods/{name}/log',
+            f'/api/v1/namespaces/{segment(namespace)}/pods/{segment(name)}/log',
             params=params or None,
         )
         return {'status': response.status, 'logs': response.text()}
@@ -316,7 +313,7 @@ class KubernetesToolSet:
         primary identifier; UIDs are opt-in via ``include_ids=True``.
         """
         path = (
-            f'/apis/apps/v1/namespaces/{namespace}/deployments'
+            f'/apis/apps/v1/namespaces/{segment(namespace)}/deployments'
             if namespace
             else '/apis/apps/v1/deployments'
         )
@@ -347,12 +344,11 @@ class KubernetesToolSet:
         Returns the updated scale subresource. ``replicas=0`` is allowed
         and effectively pauses the deployment.
         """
-        if not namespace or not name:
-            raise ValueError('namespace and name are required')
+        require(namespace=namespace, name=name)
         if replicas < 0:
             raise ValueError('replicas must be non-negative')
         scaled: dict[str, Any] = self._client.patch(
-            f'/apis/apps/v1/namespaces/{namespace}/deployments/{name}/scale',
+            f'/apis/apps/v1/namespaces/{segment(namespace)}/deployments/{segment(name)}/scale',
             json={'spec': {'replicas': replicas}},
             headers={'Content-Type': 'application/strategic-merge-patch+json'},
         ).json()
@@ -372,13 +368,12 @@ class KubernetesToolSet:
         ReplicaSet will respawn the pod; for one-off pods, deletion is
         permanent.
         """
-        if not namespace or not name:
-            raise ValueError('namespace and name are required')
+        require(namespace=namespace, name=name)
         params: dict[str, Any] = {}
         if grace_period_seconds is not None:
             params['gracePeriodSeconds'] = grace_period_seconds
         deleted: dict[str, Any] = self._client.delete(
-            f'/api/v1/namespaces/{namespace}/pods/{name}',
+            f'/api/v1/namespaces/{segment(namespace)}/pods/{segment(name)}',
             params=params or None,
         ).json()
         return deleted
@@ -398,7 +393,9 @@ class KubernetesToolSet:
         ``namespace``, ``type`` (``ClusterIP``/``LoadBalancer``/etc.),
         ``cluster_ip``, ``ports`` (each with port/target_port/protocol).
         """
-        path = f'/api/v1/namespaces/{namespace}/services' if namespace else '/api/v1/services'
+        path = (
+            f'/api/v1/namespaces/{segment(namespace)}/services' if namespace else '/api/v1/services'
+        )
         payload: dict[str, Any] = self._client.get(path).json()
         if not include_metadata:
             return payload
@@ -426,7 +423,7 @@ class KubernetesToolSet:
         """
         if limit < 1 or limit > 1000:
             raise ValueError('limit must be between 1 and 1000')
-        path = f'/api/v1/namespaces/{namespace}/events' if namespace else '/api/v1/events'
+        path = f'/api/v1/namespaces/{segment(namespace)}/events' if namespace else '/api/v1/events'
         params: dict[str, Any] = {'limit': limit}
         if field_selector is not None:
             params['fieldSelector'] = field_selector
@@ -443,7 +440,8 @@ class KubernetesToolSet:
         nodes: dict[str, Any] = self._client.get('/api/v1/nodes').json()
         return nodes
 
-    @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
+    # Server-side apply with force=true takes field ownership from other managers.
+    @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def apply_manifest(
         self,
         manifest: dict[str, Any],
@@ -457,8 +455,7 @@ class KubernetesToolSet:
         ``apiVersion``, ``kind``, and ``metadata.name``. ``namespace`` is
         taken from ``manifest.metadata.namespace`` if not provided.
         """
-        if not manifest:
-            raise ValueError('manifest is required')
+        require(manifest=manifest)
         api_version: Any = manifest.get('apiVersion')
         kind: Any = manifest.get('kind')
         metadata: dict[str, Any] = manifest.get('metadata') or {}
@@ -466,9 +463,13 @@ class KubernetesToolSet:
         ns: Any = namespace or metadata.get('namespace')
         if not api_version or not kind or not name:
             raise ValueError('manifest must include apiVersion, kind, and metadata.name')
-        plural: str = (kind + 's').lower()
-        prefix: str = '/api/v1' if api_version == 'v1' else f'/apis/{api_version}'
-        path = f'{prefix}/namespaces/{ns}/{plural}/{name}' if ns else f'{prefix}/{plural}/{name}'
+        plural: str = segment(_resource_plural(kind))
+        prefix: str = '/api/v1' if api_version == 'v1' else f'/apis/{path_segments(api_version)}'
+        path = (
+            f'{prefix}/namespaces/{segment(ns)}/{plural}/{segment(name)}'
+            if ns
+            else f'{prefix}/{plural}/{segment(name)}'
+        )
         applied: dict[str, Any] = self._client.patch(
             path,
             json=manifest,
@@ -476,3 +477,33 @@ class KubernetesToolSet:
             headers={'Content-Type': 'application/apply-patch+yaml'},
         ).json()
         return applied
+
+
+# Resource names whose plural is not the lowercased kind plus 's' (kubectl api-resources).
+_IRREGULAR_PLURALS: dict[str, str] = {
+    'endpoints': 'endpoints',
+    'ingress': 'ingresses',
+    'ingressclass': 'ingressclasses',
+    'networkpolicy': 'networkpolicies',
+    'priorityclass': 'priorityclasses',
+    'runtimeclass': 'runtimeclasses',
+    'storageclass': 'storageclasses',
+    'volumeattributesclass': 'volumeattributesclasses',
+}
+
+
+def _resource_plural(kind: str) -> str:
+    """Return the API resource name for kind, as the API server registers it.
+
+    Built-in exceptions come from the documented resource table; any other kind
+    (custom resources included) follows the English rules Kubernetes uses by
+    default: consonant + y -> ies; s, x, z, ch, sh -> es; otherwise s.
+    """
+    lower = kind.lower()
+    if lower in _IRREGULAR_PLURALS:
+        return _IRREGULAR_PLURALS[lower]
+    if lower.endswith('y') and len(lower) > 1 and lower[-2] not in 'aeiou':
+        return lower[:-1] + 'ies'
+    if lower.endswith(('s', 'x', 'z', 'ch', 'sh')):
+        return lower + 'es'
+    return lower + 's'

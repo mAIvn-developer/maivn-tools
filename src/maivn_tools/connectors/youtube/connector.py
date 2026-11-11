@@ -18,6 +18,7 @@ from .output_schemas import (
     LIST_VIDEOS_OUTPUT,
     SEARCH_OUTPUT,
 )
+from ...runtime._payloads import without_none
 
 
 @toolset(prefix='youtube')
@@ -175,10 +176,7 @@ class YouTubeToolSet:
             params['mine'] = str(mine).lower()
         if id is not None:
             params['id'] = ','.join(id)
-        if for_handle is not None:
-            params['forHandle'] = for_handle
-        if for_username is not None:
-            params['forUsername'] = for_username
+        params.update(without_none({'forHandle': for_handle, 'forUsername': for_username}))
         result: dict[str, Any] = self._client.get('/youtube/v3/channels', params=params).json()
         return result
 
@@ -251,17 +249,11 @@ class YouTubeToolSet:
         params: dict[str, Any] = {
             'part': 'snippet',
             'maxResults': max_results,
+            **without_none({'q': q, 'channelId': channel_id}),
         }
-        if q is not None:
-            params['q'] = q
-        if channel_id is not None:
-            params['channelId'] = channel_id
         if type is not None:
             params['type'] = ','.join(type)
-        if order is not None:
-            params['order'] = order
-        if page_token is not None:
-            params['pageToken'] = page_token
+        params.update(without_none({'order': order, 'pageToken': page_token}))
         payload: dict[str, Any] = self._client.get('/youtube/v3/search', params=params).json()
         if not include_metadata:
             return payload
@@ -455,10 +447,7 @@ class YouTubeToolSet:
             params['channelId'] = channel_id
         else:
             raise ValueError('provide video_id or channel_id')
-        if page_token is not None:
-            params['pageToken'] = page_token
-        if order is not None:
-            params['order'] = order
+        params.update(without_none({'pageToken': page_token, 'order': order}))
         payload: dict[str, Any] = self._client.get(
             '/youtube/v3/commentThreads',
             params=params,
@@ -503,11 +492,8 @@ class YouTubeToolSet:
             raise ValueError('channel_id is required alongside video_id for a video comment')
         snippet: dict[str, Any] = {
             'topLevelComment': {'snippet': {'textOriginal': text}},
+            **without_none({'videoId': video_id, 'channelId': channel_id}),
         }
-        if video_id is not None:
-            snippet['videoId'] = video_id
-        if channel_id is not None:
-            snippet['channelId'] = channel_id
         result: dict[str, Any] = self._client.post(
             '/youtube/v3/commentThreads',
             params={'part': 'snippet'},

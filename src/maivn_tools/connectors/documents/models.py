@@ -70,6 +70,14 @@ class BlockPosition(TypedDict):
     block_id: NotRequired[str]
 
 
+class BlockPlacement(TypedDict):
+    """One ``put_block`` placement inside a ``put_blocks`` batch."""
+
+    block_id: str
+    block: DocumentBlock
+    position: BlockPosition
+
+
 class CompositionState(TypedDict):
     """One inspectable authored composition in a document workspace."""
 

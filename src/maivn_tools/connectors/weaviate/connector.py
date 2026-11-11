@@ -14,6 +14,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
 
@@ -76,8 +78,7 @@ class WeaviateToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not base_url:
-            raise ValueError('base_url is required')
+        require(base_url=base_url)
         self.connection = connection
         auth = BearerTokenAuth(api_key) if api_key else NoAuth()
         self._client = HttpClient(
@@ -158,7 +159,7 @@ class WeaviateToolSet:
         resolved = _coerce_class_name(class_name)
         if not resolved:
             raise ValueError('class_name is required')
-        return self._client.get(f'/v1/schema/{resolved}').json()
+        return self._client.get(f'/v1/schema/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_class(self, schema: dict[str, Any]) -> dict[str, Any]:
@@ -182,7 +183,7 @@ class WeaviateToolSet:
         resolved = _coerce_class_name(class_name)
         if not resolved:
             raise ValueError('class_name is required')
-        response = self._client.delete(f'/v1/schema/{resolved}')
+        response = self._client.delete(f'/v1/schema/{segment(resolved)}')
         return {'class': resolved, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -201,9 +202,12 @@ class WeaviateToolSet:
         used; omitting it falls back to the legacy class-less
         ``/v1/objects/{id}`` path, which Weaviate has deprecated.
         """
-        if not object_id:
-            raise ValueError('object_id is required')
-        path = f'/v1/objects/{class_name}/{object_id}' if class_name else f'/v1/objects/{object_id}'
+        require(object_id=object_id)
+        path = (
+            f'/v1/objects/{segment(class_name)}/{segment(object_id)}'
+            if class_name
+            else f'/v1/objects/{segment(object_id)}'
+        )
         params: dict[str, Any] = {}
         if include is not None:
             params['include'] = ','.join(include)
@@ -224,13 +228,12 @@ class WeaviateToolSet:
         Provide ``vector`` if your class uses ``"none"`` vectorization
         and you bring your own embeddings.
         """
-        if not class_name or not properties:
-            raise ValueError('class_name and properties are required')
-        body: dict[str, Any] = {'class': class_name, 'properties': properties}
-        if id is not None:
-            body['id'] = id
-        if vector is not None:
-            body['vector'] = vector
+        require(class_name=class_name, properties=properties)
+        body: dict[str, Any] = {
+            'class': class_name,
+            'properties': properties,
+            **without_none({'id': id, 'vector': vector}),
+        }
         return self._client.post('/v1/objects', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -247,14 +250,15 @@ class WeaviateToolSet:
         At least one of ``properties`` or ``vector`` should be provided.
         Returns the updated object resource.
         """
-        if not class_name or not object_id:
-            raise ValueError('class_name and object_id are required')
-        body: dict[str, Any] = {'class': class_name, 'id': object_id}
-        if properties is not None:
-            body['properties'] = properties
-        if vector is not None:
-            body['vector'] = vector
-        return self._client.patch(f'/v1/objects/{class_name}/{object_id}', json=body).json()
+        require(class_name=class_name, object_id=object_id)
+        body: dict[str, Any] = {
+            'class': class_name,
+            'id': object_id,
+            **without_none({'properties': properties, 'vector': vector}),
+        }
+        return self._client.patch(
+            f'/v1/objects/{segment(class_name)}/{segment(object_id)}', json=body
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_object(
@@ -267,9 +271,8 @@ class WeaviateToolSet:
 
         Destructive and not reversible. Confirm with the user first.
         """
-        if not class_name or not object_id:
-            raise ValueError('class_name and object_id are required')
-        response = self._client.delete(f'/v1/objects/{class_name}/{object_id}')
+        require(class_name=class_name, object_id=object_id)
+        response = self._client.delete(f'/v1/objects/{segment(class_name)}/{segment(object_id)}')
         return {
             'object_id': object_id,
             'deleted': True,
@@ -303,8 +306,7 @@ class WeaviateToolSet:
         results are document identifiers the agent can pass to
         :meth:`get_object`.
         """
-        if not query:
-            raise ValueError('query is required')
+        require(query=query)
         body: dict[str, Any] = {'query': query}
         if variables is not None:
             body['variables'] = variables

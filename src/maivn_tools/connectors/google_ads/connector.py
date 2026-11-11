@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require
 
 # MARK: Constants
 
@@ -122,10 +124,9 @@ class GoogleAdsToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token or not developer_token:
-            raise ValueError('access_token and developer_token are required')
+        require(access_token=access_token, developer_token=developer_token)
         self.connection = connection
-        self._version = api_version
+        self._version = segment(api_version)
         self._client = HttpClient(
             base_url='https://googleads.googleapis.com',
             auth=_GoogleAdsAuth(access_token, developer_token, login_customer_id),
@@ -180,7 +181,7 @@ class GoogleAdsToolSet:
         if page_token is not None:
             body['pageToken'] = page_token
         return self._client.post(
-            self._path(f'/customers/{cid}/googleAds:search'),
+            self._path(f'/customers/{segment(cid)}/googleAds:search'),
             json=body,
         ).json()
 
@@ -201,7 +202,7 @@ class GoogleAdsToolSet:
         if not cid or not query:
             raise ValueError('customer_id and query are required')
         return self._client.post(
-            self._path(f'/customers/{cid}/googleAds:searchStream'),
+            self._path(f'/customers/{segment(cid)}/googleAds:searchStream'),
             json={'query': query},
         ).json()
 
@@ -225,7 +226,7 @@ class GoogleAdsToolSet:
         if not cid or not operations:
             raise ValueError('customer_id and operations are required')
         return self._client.post(
-            self._path(f'/customers/{cid}/campaigns:mutate'),
+            self._path(f'/customers/{segment(cid)}/campaigns:mutate'),
             json={
                 'operations': operations,
                 'partialFailure': partial_failure,
@@ -249,7 +250,7 @@ class GoogleAdsToolSet:
         if not cid or not operations:
             raise ValueError('customer_id and operations are required')
         return self._client.post(
-            self._path(f'/customers/{cid}/adGroups:mutate'),
+            self._path(f'/customers/{segment(cid)}/adGroups:mutate'),
             json={
                 'operations': operations,
                 'partialFailure': partial_failure,
@@ -272,7 +273,7 @@ class GoogleAdsToolSet:
         if not cid or not operations:
             raise ValueError('customer_id and operations are required')
         return self._client.post(
-            self._path(f'/customers/{cid}/adGroupAds:mutate'),
+            self._path(f'/customers/{segment(cid)}/adGroupAds:mutate'),
             json={
                 'operations': operations,
                 'partialFailure': partial_failure,
@@ -296,7 +297,7 @@ class GoogleAdsToolSet:
         if not cid or not operations:
             raise ValueError('customer_id and operations are required')
         return self._client.post(
-            self._path(f'/customers/{cid}/campaignBudgets:mutate'),
+            self._path(f'/customers/{segment(cid)}/campaignBudgets:mutate'),
             json={'operations': operations},
         ).json()
 
@@ -318,7 +319,7 @@ class GoogleAdsToolSet:
         if not cid or not conversions:
             raise ValueError('customer_id and conversions are required')
         return self._client.post(
-            self._path(f'/customers/{cid}:uploadClickConversions'),
+            self._path(f'/customers/{segment(cid)}:uploadClickConversions'),
             json={
                 'conversions': conversions,
                 'partialFailure': partial_failure,
@@ -342,7 +343,7 @@ class GoogleAdsToolSet:
         if not cid or not operations:
             raise ValueError('customer_id and operations are required')
         return self._client.post(
-            self._path(f'/customers/{cid}:uploadUserData'),
+            self._path(f'/customers/{segment(cid)}:uploadUserData'),
             json={
                 'operations': operations,
                 'enablePartialFailure': enable_partial_failure,

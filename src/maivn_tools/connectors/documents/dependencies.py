@@ -31,6 +31,32 @@ class _CompositionReferenceResolver(Protocol):
     ) -> None: ...
 
 
+def require_placement_compositions(
+    owner: _CompositionReferenceResolver,
+    doc: object,
+    placements: object,
+    *,
+    allow_missing_for: tuple[str, ...],
+    upstream_tool: str,
+) -> None:
+    """Apply ``requires_composition`` to every raw ``put_blocks`` placement, in order."""
+    if not isinstance(placements, list) or not placements:
+        raise ValueError('placements must be a non-empty list')
+    for index, raw in enumerate(cast('list[object]', placements)):
+        path = f'placements[{index}].block.composition'
+        block = (
+            cast('Mapping[object, object]', raw).get('block') if isinstance(raw, Mapping) else None
+        )
+        mapping = cast('Mapping[object, object]', block) if isinstance(block, Mapping) else None
+        if mapping is None or 'composition' not in mapping:
+            if mapping is not None and mapping.get('type') in allow_missing_for:
+                continue
+            raise CompositionDependencyError(
+                f"argument '{path}' requires a reference returned by {upstream_tool}"
+            )
+        owner.validate_composition_reference(doc, mapping['composition'], path)
+
+
 def requires_composition(
     arg_name: str,
     *,

@@ -14,20 +14,11 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._summaries import format_amount
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
-
-
-def _format_amount(amount: Any, currency: Any) -> str:
-    """Format a Ramp transaction amount as ``"12.34 USD"``."""
-    if amount is None:
-        return ''
-    try:
-        amount_float = float(amount)
-    except (TypeError, ValueError):
-        return ''
-    code = str(currency or '').upper()
-    return f'{amount_float:.2f} {code}'.strip()
 
 
 def _coerce_id(candidate: Any) -> str:
@@ -88,8 +79,7 @@ class RampToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -123,13 +113,10 @@ class RampToolSet:
         """
         if page_size < 2 or page_size > 100:
             raise ValueError('page_size must be between 2 and 100')
-        params: dict[str, Any] = {'page_size': page_size}
-        if from_date is not None:
-            params['from_date'] = from_date
-        if to_date is not None:
-            params['to_date'] = to_date
-        if start is not None:
-            params['start'] = start
+        params: dict[str, Any] = {
+            'page_size': page_size,
+            **without_none({'from_date': from_date, 'to_date': to_date, 'start': start}),
+        }
         payload: object = self._client.get(
             '/developer/v1/transactions',
             params=params,
@@ -155,7 +142,7 @@ class RampToolSet:
                 'merchant': txn_dict.get('merchant_name')
                 or txn_dict.get('merchant_descriptor')
                 or '',
-                'amount': _format_amount(txn_dict.get('amount'), txn_dict.get('currency_code')),
+                'amount': format_amount(txn_dict.get('amount'), txn_dict.get('currency_code')),
                 'date': txn_dict.get('user_transaction_time') or txn_dict.get('settlement_date'),
                 'card_holder': holder_name,
                 'state': txn_dict.get('state', ''),
@@ -178,7 +165,7 @@ class RampToolSet:
         return cast(
             'dict[str, Any]',
             self._client.get(
-                f'/developer/v1/transactions/{transaction_id}',
+                f'/developer/v1/transactions/{segment(transaction_id)}',
             ).json(),
         )
 
@@ -224,7 +211,9 @@ class RampToolSet:
         body.setdefault('idempotency_key', str(uuid.uuid4()))
         return cast(
             'dict[str, Any]',
-            self._client.post(f'/developer/v1/cards/deferred/{card_type}', json=body).json(),
+            self._client.post(
+                f'/developer/v1/cards/deferred/{segment(card_type)}', json=body
+            ).json(),
         )
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -244,7 +233,7 @@ class RampToolSet:
         return cast(
             'dict[str, Any]',
             self._client.post(
-                f'/developer/v1/cards/{resolved}/deferred/termination',
+                f'/developer/v1/cards/{segment(resolved)}/deferred/termination',
                 json={'idempotency_key': str(uuid.uuid4())},
             ).json(),
         )

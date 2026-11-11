@@ -14,6 +14,7 @@ from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
 from .output_schemas import GET_UPDATES_OUTPUT
+from ...runtime._payloads import require, without_none
 
 # MARK: - Constants
 
@@ -69,14 +70,14 @@ class TelegramToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not bot_token:
-            raise ValueError('bot_token is required')
+        require(bot_token=bot_token)
         self.connection = connection
         self._token = bot_token
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
             auth=NoAuth(),
             transport=transport,
+            redact=(bot_token,),
             default_headers={
                 'Accept': 'application/json',
                 'Content-Type': 'application/json',
@@ -121,11 +122,11 @@ class TelegramToolSet:
         follow-up tool needs them. Set ``include_metadata=False`` for the raw
         Telegram response.
         """
-        body: dict[str, Any] = {'limit': limit, 'timeout': timeout}
-        if offset is not None:
-            body['offset'] = offset
-        if allowed_updates is not None:
-            body['allowed_updates'] = allowed_updates
+        body: dict[str, Any] = {
+            'limit': limit,
+            'timeout': timeout,
+            **without_none({'offset': offset, 'allowed_updates': allowed_updates}),
+        }
         payload = self._method('getUpdates', body)
         if not include_metadata:
             return payload
@@ -192,8 +193,7 @@ class TelegramToolSet:
         """
         resolved_chat = self._resolve_chat_id(chat_id)
         resolved_message = self._resolve_message_id(message_id)
-        if not text:
-            raise ValueError('text is required')
+        require(text=text)
         body: dict[str, Any] = {
             'chat_id': resolved_chat,
             'message_id': resolved_message,
@@ -228,13 +228,12 @@ class TelegramToolSet:
     ) -> dict[str, Any]:
         """Send a photo (URL or file ID)."""
         resolved_chat = self._resolve_chat_id(chat_id)
-        if not photo:
-            raise ValueError('photo is required')
-        body: dict[str, Any] = {'chat_id': resolved_chat, 'photo': photo}
-        if caption is not None:
-            body['caption'] = caption
-        if parse_mode is not None:
-            body['parse_mode'] = parse_mode
+        require(photo=photo)
+        body: dict[str, Any] = {
+            'chat_id': resolved_chat,
+            'photo': photo,
+            **without_none({'caption': caption, 'parse_mode': parse_mode}),
+        }
         return self._method('sendPhoto', body)
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -251,8 +250,7 @@ class TelegramToolSet:
         of an update returned by :meth:`get_updates` (with
         ``include_ids=True``).
         """
-        if not callback_query_id:
-            raise ValueError('callback_query_id is required')
+        require(callback_query_id=callback_query_id)
         body: dict[str, Any] = {
             'callback_query_id': callback_query_id,
             'show_alert': show_alert,
@@ -280,8 +278,7 @@ class TelegramToolSet:
     ) -> dict[str, Any]:
         """Return a chat member's status."""
         resolved_chat = self._resolve_chat_id(chat_id)
-        if not user_id:
-            raise ValueError('user_id is required')
+        require(user_id=user_id)
         return self._method('getChatMember', {'chat_id': resolved_chat, 'user_id': user_id})
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -294,16 +291,12 @@ class TelegramToolSet:
         drop_pending_updates: bool = False,
     ) -> dict[str, Any]:
         """Set a webhook for receiving updates."""
-        if not url:
-            raise ValueError('url is required')
+        require(url=url)
         body: dict[str, Any] = {
             'url': url,
             'drop_pending_updates': drop_pending_updates,
+            **without_none({'secret_token': secret_token, 'allowed_updates': allowed_updates}),
         }
-        if secret_token is not None:
-            body['secret_token'] = secret_token
-        if allowed_updates is not None:
-            body['allowed_updates'] = allowed_updates
         return self._method('setWebhook', body)
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))

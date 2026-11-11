@@ -13,7 +13,11 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_CARDS_OUTPUT, LIST_DASHBOARDS_OUTPUT
+from ...runtime._payloads import require, without_none
+from ...runtime._urls import require_https_base_url
+from .._sql import validate_read_only_sql
 
 
 @toolset(prefix='metabase')
@@ -50,14 +54,13 @@ class MetabaseToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not base_url or not api_key:
-            raise ValueError('base_url and api_key are required')
+        require(base_url=base_url, api_key=api_key)
         if key_kind not in {'api', 'session'}:
             raise ValueError('key_kind must be api or session')
         self.connection = connection
         header = 'X-API-KEY' if key_kind == 'api' else 'X-Metabase-Session'
         self._client = HttpClient(
-            base_url=base_url.rstrip('/'),
+            base_url=require_https_base_url(base_url, name='base_url').rstrip('/'),
             auth=ApiKeyAuth(api_key, header=header),
             transport=transport,
             default_headers={
@@ -177,9 +180,8 @@ class MetabaseToolSet:
         ``list_cards(include_ids=True)``. The ID is an internal handle and
         should not appear in final answers.
         """
-        if not card_id:
-            raise ValueError('card_id is required')
-        return self._client.get(f'/api/card/{card_id}').json()
+        require(card_id=card_id)
+        return self._client.get(f'/api/card/{segment(card_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def run_card_query(
@@ -193,12 +195,11 @@ class MetabaseToolSet:
         Returns the Metabase query response (``data.rows``, ``data.cols``,
         etc.).
         """
-        if not card_id:
-            raise ValueError('card_id is required')
+        require(card_id=card_id)
         body: dict[str, Any] = {}
         if parameters is not None:
             body['parameters'] = parameters
-        return self._client.post(f'/api/card/{card_id}/query', json=body or None).json()
+        return self._client.post(f'/api/card/{segment(card_id)}/query', json=body or None).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_DASHBOARDS_OUTPUT)
@@ -240,9 +241,8 @@ class MetabaseToolSet:
         ``dashboard_id`` is the raw Metabase dashboard ID. The ID is an
         internal handle and should not appear in final answers.
         """
-        if not dashboard_id:
-            raise ValueError('dashboard_id is required')
-        return self._client.get(f'/api/dashboard/{dashboard_id}').json()
+        require(dashboard_id=dashboard_id)
+        return self._client.get(f'/api/dashboard/{segment(dashboard_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_collections(self) -> dict[str, Any]:
@@ -269,21 +269,21 @@ class MetabaseToolSet:
         for structured use ``query_type="query"`` with an MBQL ``query``
         dict.
         """
-        if not database:
-            raise ValueError('database is required')
+        require(database=database)
         if query_type not in {'native', 'query'}:
             raise ValueError('query_type must be native or query')
         if query_type == 'native' and not native:
             raise ValueError('native is required when query_type=native')
+        if query_type == 'native':
+            # The tool is READ: native SQL must be one read-only statement.
+            validate_read_only_sql(cast('dict[str, Any]', native).get('query'))
         if query_type == 'query' and not query:
             raise ValueError('query is required when query_type=query')
-        body: dict[str, Any] = {'database': database, 'type': query_type}
-        if native is not None:
-            body['native'] = native
-        if query is not None:
-            body['query'] = query
-        if parameters is not None:
-            body['parameters'] = parameters
+        body: dict[str, Any] = {
+            'database': database,
+            'type': query_type,
+            **without_none({'native': native, 'query': query, 'parameters': parameters}),
+        }
         return self._client.post('/api/dataset', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -298,11 +298,6 @@ class MetabaseToolSet:
 
         Returns the raw Metabase search payload.
         """
-        if not q:
-            raise ValueError('q is required')
-        params: dict[str, Any] = {'q': q}
-        if models is not None:
-            params['models'] = models
-        if limit is not None:
-            params['limit'] = limit
+        require(q=q)
+        params: dict[str, Any] = {'q': q, **without_none({'models': models, 'limit': limit})}
         return self._client.get('/api/search', params=params).json()

@@ -15,11 +15,13 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     EXPORT_RAW_EVENTS_OUTPUT,
     GET_USER_SEARCH_OUTPUT,
     LIST_COHORTS_OUTPUT,
 )
+from ...runtime._payloads import require
 
 # Dashboard / Cohort / Export REST hosts (Basic auth).
 _REST_HOST_US = 'amplitude.com'
@@ -61,8 +63,7 @@ class AmplitudeToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key or not secret_key:
-            raise ValueError('api_key and secret_key are required')
+        require(api_key=api_key, secret_key=secret_key)
         if region not in {'US', 'EU'}:
             raise ValueError('region must be US or EU')
         self.connection = connection
@@ -200,8 +201,7 @@ class AmplitudeToolSet:
         ``"YYYYMMDDTHH"``). Returns the segmentation chart payload with a
         ``data`` series.
         """
-        if not event or not start or not end:
-            raise ValueError('event, start, and end are required')
+        require(event=event, start=start, end=end)
 
         params: dict[str, Any] = {
             'e': _json.dumps(event),
@@ -231,8 +231,7 @@ class AmplitudeToolSet:
         ``conversion_window`` is in seconds. ``mode`` must be one of
         ``ordered``/``unordered``/``sequential``.
         """
-        if not events or not start or not end:
-            raise ValueError('events, start, and end are required')
+        require(events=events, start=start, end=end)
         if mode not in {'ordered', 'unordered', 'sequential'}:
             raise ValueError('mode must be ordered/unordered/sequential')
 
@@ -264,8 +263,7 @@ class AmplitudeToolSet:
         ``retention_type`` (the ``rm`` param) must be one of ``bracket``,
         ``rolling``, or ``n-day``. Returns the Amplitude retention payload.
         """
-        if not start or not end:
-            raise ValueError('start and end are required')
+        require(start=start, end=end)
         if retention_type not in {'bracket', 'rolling', 'n-day'}:
             raise ValueError('retention_type must be bracket/rolling/n-day')
 
@@ -295,8 +293,7 @@ class AmplitudeToolSet:
         ``user_id``) to inspect what the user has done recently. Returns
         ``{"userData": {...}, "events": [...]}``.
         """
-        if not user_id:
-            raise ValueError('user_id is required')
+        require(user_id=user_id)
         return self._client.get(
             '/api/2/useractivity',
             params={'user': user_id, 'offset': offset, 'limit': limit},
@@ -319,8 +316,7 @@ class AmplitudeToolSet:
         ``include_ids=True``. Pass ``user_id`` to ``get_user_activity``
         for the user's event stream.
         """
-        if not search:
-            raise ValueError('search is required')
+        require(search=search)
         payload: dict[str, Any] = self._client.get(
             '/api/2/usersearch', params={'user': search}
         ).json()
@@ -388,10 +384,9 @@ class AmplitudeToolSet:
         "request_id": ..., "members": [...]}``. The ID is an internal
         handle and should not appear in final answers.
         """
-        if not cohort_id:
-            raise ValueError('cohort_id is required')
+        require(cohort_id=cohort_id)
         return self._client.get(
-            f'/api/5/cohorts/request/{cohort_id}',
+            f'/api/5/cohorts/request/{segment(cohort_id)}',
             params={'props': '1' if props else '0'},
         ).json()
 
@@ -409,8 +404,7 @@ class AmplitudeToolSet:
         Returns ``{"status": <http_status>}``. Large exports may take time
         to be available for download via the Amplitude UI.
         """
-        if not start or not end:
-            raise ValueError('start and end are required')
+        require(start=start, end=end)
         response = self._client.get(
             '/api/2/export',
             params={'start': start, 'end': end},

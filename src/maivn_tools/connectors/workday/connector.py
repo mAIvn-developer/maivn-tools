@@ -13,11 +13,14 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_CANDIDATES_OUTPUT,
     LIST_JOB_POSTINGS_OUTPUT,
     LIST_WORKERS_OUTPUT,
 )
+from ...runtime._payloads import require
+from ...runtime._urls import require_https_base_url
 
 # MARK: - Constants
 
@@ -67,12 +70,11 @@ class WorkdayToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not tenant_url or not tenant or not access_token:
-            raise ValueError('tenant_url, tenant, and access_token are required')
+        require(tenant_url=tenant_url, tenant=tenant, access_token=access_token)
         self.connection = connection
-        self._tenant = tenant
+        self._tenant = segment(tenant)
         self._client = HttpClient(
-            base_url=tenant_url.rstrip('/'),
+            base_url=require_https_base_url(tenant_url, name='tenant_url').rstrip('/'),
             auth=BearerTokenAuth(access_token),
             transport=transport,
             default_headers={
@@ -87,7 +89,7 @@ class WorkdayToolSet:
 
     def _path(self, service: str, suffix: str) -> str:
         version = _SERVICE_VERSIONS.get(service, _DEFAULT_SERVICE_VERSION)
-        return f'/api/{service}/{version}/{self._tenant}{suffix}'
+        return f'/api/{segment(service)}/{segment(version)}/{self._tenant}{suffix}'
 
     # MARK: - Internal helpers
 
@@ -199,9 +201,8 @@ class WorkdayToolSet:
         ``list_workers(include_ids=True)``. The WID is an internal handle
         and should not appear in final answers.
         """
-        if not worker_id:
-            raise ValueError('worker_id is required')
-        return self._client.get(self._path('staffing', f'/workers/{worker_id}')).json()
+        require(worker_id=worker_id)
+        return self._client.get(self._path('staffing', f'/workers/{segment(worker_id)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_organizations(
@@ -234,10 +235,9 @@ class WorkdayToolSet:
         ``worker_id`` is the raw Workday worker WID. Returns the worker's
         position history.
         """
-        if not worker_id:
-            raise ValueError('worker_id is required')
+        require(worker_id=worker_id)
         return self._client.get(
-            self._path('staffing', f'/workers/{worker_id}/jobChanges'),
+            self._path('staffing', f'/workers/{segment(worker_id)}/jobChanges'),
             params={'limit': limit, 'offset': offset},
         ).json()
 
@@ -247,12 +247,11 @@ class WorkdayToolSet:
 
         Returns the available leave per balance type.
         """
-        if not worker_id:
-            raise ValueError('worker_id is required')
+        require(worker_id=worker_id)
         return self._client.get(
             self._path(
                 'absenceManagement',
-                f'/workers/{worker_id}/timeOffBalances',
+                f'/workers/{segment(worker_id)}/timeOffBalances',
             )
         ).json()
 
@@ -269,12 +268,11 @@ class WorkdayToolSet:
         ``date``, ``hours``, and ``timeOffType``). Confirm with the user
         before calling.
         """
-        if not worker_id or not entries:
-            raise ValueError('worker_id and entries are required')
+        require(worker_id=worker_id, entries=entries)
         return self._client.post(
             self._path(
                 'absenceManagement',
-                f'/workers/{worker_id}/requestTimeOff',
+                f'/workers/{segment(worker_id)}/requestTimeOff',
             ),
             json={'entries': entries},
         ).json()

@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_FOLDER_ITEMS_OUTPUT, SEARCH_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 def _extract_box_id(candidate: Any, *, key_hints: tuple[str, ...] = ()) -> str:
@@ -142,8 +144,7 @@ class BoxToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not token:
-            raise ValueError('token is required')
+        require(token=token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -171,7 +172,7 @@ class BoxToolSet:
         """Return a user by ID."""
         if not user_id:
             raise ValueError('user_id must be a non-empty string')
-        return self._client.get(f'/2.0/users/{user_id}').json()
+        return self._client.get(f'/2.0/users/{segment(user_id)}').json()
 
     # MARK: - Folders
 
@@ -183,7 +184,7 @@ class BoxToolSet:
         ``list_folder_items``/``search``.
         """
         folder_id = _extract_box_id(folder_id, key_hints=('folder_id',))
-        return self._client.get(f'/2.0/folders/{folder_id}').json()
+        return self._client.get(f'/2.0/folders/{segment(folder_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_FOLDER_ITEMS_OUTPUT)
@@ -213,7 +214,7 @@ class BoxToolSet:
         elif include_metadata:
             params['fields'] = 'name,size,modified_at,type,parent,owned_by'
         payload = self._client.get(
-            f'/2.0/folders/{folder_id}/items',
+            f'/2.0/folders/{segment(folder_id)}/items',
             params=params,
         ).json()
         if not include_metadata:
@@ -258,7 +259,7 @@ class BoxToolSet:
             payload['description'] = description
         if not payload:
             raise ValueError('at least one of name/parent_id/description must be set')
-        return self._client.put(f'/2.0/folders/{folder_id}', json=payload).json()
+        return self._client.put(f'/2.0/folders/{segment(folder_id)}', json=payload).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_folder(self, folder_id: Any, *, recursive: bool = False) -> dict[str, Any]:
@@ -269,7 +270,7 @@ class BoxToolSet:
         """
         folder_id = _extract_box_id(folder_id, key_hints=('folder_id',))
         params = {'recursive': 'true'} if recursive else None
-        self._client.delete(f'/2.0/folders/{folder_id}', params=params)
+        self._client.delete(f'/2.0/folders/{segment(folder_id)}', params=params)
         return {'id': folder_id, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -290,7 +291,7 @@ class BoxToolSet:
         payload: dict[str, Any] = {'parent': {'id': parent_id}}
         if name is not None:
             payload['name'] = name
-        return self._client.post(f'/2.0/folders/{folder_id}/copy', json=payload).json()
+        return self._client.post(f'/2.0/folders/{segment(folder_id)}/copy', json=payload).json()
 
     # MARK: - Files
 
@@ -302,7 +303,7 @@ class BoxToolSet:
         """
         file_id = _extract_box_id(file_id, key_hints=('file_id',))
         params = {'fields': ','.join(fields)} if fields else None
-        return self._client.get(f'/2.0/files/{file_id}', params=params).json()
+        return self._client.get(f'/2.0/files/{segment(file_id)}', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_file(
@@ -328,7 +329,7 @@ class BoxToolSet:
             payload['description'] = description
         if not payload:
             raise ValueError('at least one of name/parent_id/description must be set')
-        return self._client.put(f'/2.0/files/{file_id}', json=payload).json()
+        return self._client.put(f'/2.0/files/{segment(file_id)}', json=payload).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_file(self, file_id: Any) -> dict[str, Any]:
@@ -338,7 +339,7 @@ class BoxToolSet:
         ``search`` with ``include_ids=True``.
         """
         file_id = _extract_box_id(file_id, key_hints=('file_id',))
-        self._client.delete(f'/2.0/files/{file_id}')
+        self._client.delete(f'/2.0/files/{segment(file_id)}')
         return {'id': file_id, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -357,12 +358,11 @@ class BoxToolSet:
         file_id = _extract_box_id(file_id, key_hints=('file_id',))
         if not parent_id:
             raise ValueError('parent_id must be non-empty')
-        payload: dict[str, Any] = {'parent': {'id': parent_id}}
-        if name is not None:
-            payload['name'] = name
-        if version is not None:
-            payload['version'] = version
-        return self._client.post(f'/2.0/files/{file_id}/copy', json=payload).json()
+        payload: dict[str, Any] = {
+            'parent': {'id': parent_id},
+            **without_none({'name': name, 'version': version}),
+        }
+        return self._client.post(f'/2.0/files/{segment(file_id)}/copy', json=payload).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_file_download_url(self, file_id: Any) -> dict[str, Any]:
@@ -372,7 +372,7 @@ class BoxToolSet:
         """
         file_id = _extract_box_id(file_id, key_hints=('file_id',))
         return self._client.get(
-            f'/2.0/files/{file_id}',
+            f'/2.0/files/{segment(file_id)}',
             params={'fields': 'download_url'},
         ).json()
 
@@ -383,7 +383,7 @@ class BoxToolSet:
         Accepts a raw file id or a file dict.
         """
         file_id = _extract_box_id(file_id, key_hints=('file_id',))
-        return self._client.get(f'/2.0/files/{file_id}/versions').json()
+        return self._client.get(f'/2.0/files/{segment(file_id)}/versions').json()
 
     # MARK: - Search
 
@@ -411,11 +411,12 @@ class BoxToolSet:
         """
         if not query:
             raise ValueError('query must be a non-empty string')
-        params: dict[str, Any] = {'query': query, 'offset': offset, 'limit': limit}
-        if type is not None:
-            params['type'] = type
-        if scope is not None:
-            params['scope'] = scope
+        params: dict[str, Any] = {
+            'query': query,
+            'offset': offset,
+            'limit': limit,
+            **without_none({'type': type, 'scope': scope}),
+        }
         if file_extensions is not None:
             params['file_extensions'] = ','.join(file_extensions)
         if include_metadata:
@@ -437,7 +438,9 @@ class BoxToolSet:
             raise ValueError("item_type must be 'file' or 'folder'")
         if not item_id:
             raise ValueError('item_id must be a non-empty string')
-        return self._client.get(f'/2.0/{item_type}s/{item_id}/collaborations').json()
+        return self._client.get(
+            f'/2.0/{segment(item_type)}s/{segment(item_id)}/collaborations'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_collaboration(
@@ -461,11 +464,10 @@ class BoxToolSet:
             raise ValueError('item_id and role must be non-empty')
         if accessible_by_login is None and accessible_by_id is None:
             raise ValueError('provide accessible_by_login or accessible_by_id')
-        accessible_by: dict[str, Any] = {'type': 'user'}
-        if accessible_by_login is not None:
-            accessible_by['login'] = accessible_by_login
-        if accessible_by_id is not None:
-            accessible_by['id'] = accessible_by_id
+        accessible_by: dict[str, Any] = {
+            'type': 'user',
+            **without_none({'login': accessible_by_login, 'id': accessible_by_id}),
+        }
         payload = {
             'item': {'type': item_type, 'id': item_id},
             'accessible_by': accessible_by,
@@ -478,7 +480,7 @@ class BoxToolSet:
         """Remove a collaboration. Destructive — confirm with the user."""
         if not collaboration_id:
             raise ValueError('collaboration_id must be a non-empty string')
-        self._client.delete(f'/2.0/collaborations/{collaboration_id}')
+        self._client.delete(f'/2.0/collaborations/{segment(collaboration_id)}')
         return {'id': collaboration_id, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -487,14 +489,15 @@ class BoxToolSet:
         *,
         item_id: str,
         item_type: str,
-        access: str = 'open',
+        access: str = 'company',
         password: str | None = None,
         unshared_at: str | None = None,
     ) -> dict[str, Any]:
         """Attach a shared link to a file or folder.
 
-        ``access`` is one of ``open`` (anyone), ``company`` (org members),
-        ``collaborators`` (collaborators only). Returns the updated item
+        ``access`` is one of ``company`` (org members, the default),
+        ``open`` (anyone; pass it explicitly) or ``collaborators``
+        (collaborators only). Returns the updated item
         resource with ``shared_link.url``.
         """
         if item_type not in {'file', 'folder'}:
@@ -503,13 +506,12 @@ class BoxToolSet:
             raise ValueError('item_id must be a non-empty string')
         if access not in {'open', 'company', 'collaborators'}:
             raise ValueError('access must be open/company/collaborators')
-        shared_link: dict[str, Any] = {'access': access}
-        if password is not None:
-            shared_link['password'] = password
-        if unshared_at is not None:
-            shared_link['unshared_at'] = unshared_at
+        shared_link: dict[str, Any] = {
+            'access': access,
+            **without_none({'password': password, 'unshared_at': unshared_at}),
+        }
         return self._client.put(
-            f'/2.0/{item_type}s/{item_id}',
+            f'/2.0/{segment(item_type)}s/{segment(item_id)}',
             json={'shared_link': shared_link},
         ).json()
 
@@ -545,5 +547,5 @@ class BoxToolSet:
             raise ValueError("item_type must be 'file' or 'folder'")
         if not item_id:
             raise ValueError('item_id must be a non-empty string')
-        self._client.delete(f'/2.0/{item_type}s/{item_id}/trash')
+        self._client.delete(f'/2.0/{segment(item_type)}s/{segment(item_id)}/trash')
         return {'id': item_id, 'deleted': True}

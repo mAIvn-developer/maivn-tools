@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import re
-import time
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
@@ -34,11 +33,17 @@ from ..artifacts.revisions import (
     import_source,
 )
 from ..artifacts.images import ImageReference, admit_image, image_bytes, validate_placement
+from ..artifacts._atomic import replace_with_retry
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ..artifacts.workspace import assert_process_owner, process_lock_for
-from .dependencies import CompositionDependencyError, requires_composition
+from .dependencies import (
+    CompositionDependencyError,
+    require_placement_compositions,
+    requires_composition,
+)
 from .models import (
+    BlockPlacement,
     BlockPosition,
     CompositionContent,
     CompositionReference,
@@ -51,34 +56,10 @@ from .models import (
 )
 from .renderer import render_docx_bytes
 
-# Six attempts back off over ~310ms total. Empirically (R5, 2026-08-26): the
-# prior 4-attempt/~70ms budget survived a foreign handle held 60ms but lost to
-# one held 150ms - scanners and indexers routinely exceed 70ms on larger files.
-_ATOMIC_REPLACE_ATTEMPTS = 6
-_ATOMIC_REPLACE_INITIAL_DELAY_SECONDS = 0.01
-
-
-def _replace_with_retry(source: Path, target: Path) -> None:
-    """Atomically replace a file, tolerating brief Windows handle locks.
-
-    On Windows, os.replace onto a destination another handle still holds open
-    raises PermissionError where POSIX rename succeeds; concurrent document
-    handles are a supported pattern, so brief contention is expected here.
-    Mirrors the artifacts connector's helper of the same name.
-    """
-    for attempt in range(_ATOMIC_REPLACE_ATTEMPTS):
-        try:
-            source.replace(target)
-            return
-        except PermissionError:
-            if attempt == _ATOMIC_REPLACE_ATTEMPTS - 1:
-                raise
-            time.sleep(_ATOMIC_REPLACE_INITIAL_DELAY_SECONDS * (2**attempt))
-
-
 _CONTENT_ADAPTER: TypeAdapter[CompositionContent] = TypeAdapter(CompositionContent)
 _BLOCK_ADAPTER: TypeAdapter[DocumentBlock] = TypeAdapter(DocumentBlock)
 _POSITION_ADAPTER: TypeAdapter[BlockPosition] = TypeAdapter(BlockPosition)
+_PLACEMENTS_ADAPTER: TypeAdapter[list[BlockPlacement]] = TypeAdapter(list[BlockPlacement])
 _ONE_SHOT_ADAPTER: TypeAdapter[OneShotDocument] = TypeAdapter(OneShotDocument)
 _DOCX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 _DOCUMENT_HANDLE_OUTPUT = TypeAdapter(DocumentHandle).json_schema()
@@ -326,6 +307,7 @@ class DocumentsToolSet:
         document order together in one model turn. This SDK toolset runs writes
         one at a time in arrival order; separate turns per block are unnecessary.
         Wait for any preceding call whose returned value is still needed.
+        To place several known blocks, prefer one put_blocks call.
         """
         if not block_id:
             raise ValueError('block_id must be a non-empty string')
@@ -333,29 +315,70 @@ class DocumentsToolSet:
         validated_position: BlockPosition = _POSITION_ADAPTER.validate_python(position)
         with self._manifest_lock:
             manifest = self._load_manifest(doc)
-            self._validate_block_content_kind(manifest, validated_block)
-            blocks = cast('list[dict[str, object]]', manifest['blocks'])
-            existing_index = next(
-                (index for index, entry in enumerate(blocks) if entry.get('block_id') == block_id),
-                None,
-            )
-            created = existing_index is None
-            entry: dict[str, object] = {
-                'block_id': block_id,
-                'block': validated_block,
-                'position': validated_position,
-            }
-            if existing_index is not None:
-                existing = blocks[existing_index]
-                if existing.get('position') == validated_position:
-                    blocks[existing_index] = entry
-                    self._write_manifest(doc['document_id'], manifest)
-                    return {'document': doc, 'block_id': block_id, 'created': False}
-                blocks.pop(existing_index)
-            insertion_index = self._insertion_index(blocks, validated_position)
-            blocks.insert(insertion_index, entry)
+            created = self._place_block(manifest, block_id, validated_block, validated_position)
             self._write_manifest(doc['document_id'], manifest)
         return {'document': doc, 'block_id': block_id, 'created': created}
+
+    @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
+    def put_blocks(
+        self,
+        doc: DocumentHandle,
+        placements: list[BlockPlacement],
+    ) -> dict[str, object]:
+        """Add or revise several positioned blocks in one call, in list order.
+
+        Each placement places one block with exactly the put_block rules, applied
+        in list order, so a later placement may anchor on an earlier block_id.
+        Use this once composition references are available to place the whole
+        outline, or every known block, in document order with a single call.
+        The batch is all or nothing: if any placement is invalid, none is placed.
+        """
+        require_placement_compositions(
+            self,
+            doc,
+            placements,
+            allow_missing_for=('page_break',),
+            upstream_tool='DOCUMENTS_compose_artifact',
+        )
+        validated = _PLACEMENTS_ADAPTER.validate_python(placements)
+        if any(not placement['block_id'] for placement in validated):
+            raise ValueError('block_id must be a non-empty string')
+        with self._manifest_lock:
+            manifest = self._load_manifest(doc)
+            placed = [
+                {
+                    'block_id': placement['block_id'],
+                    'created': self._place_block(
+                        manifest, placement['block_id'], placement['block'], placement['position']
+                    ),
+                }
+                for placement in validated
+            ]
+            self._write_manifest(doc['document_id'], manifest)
+        return {'document': doc, 'blocks': placed}
+
+    def _place_block(
+        self,
+        manifest: dict[str, object],
+        block_id: str,
+        block: DocumentBlock,
+        position: BlockPosition,
+    ) -> bool:
+        """Apply one validated placement to ``manifest``; return whether it was created."""
+        self._validate_block_content_kind(manifest, block)
+        blocks = cast('list[dict[str, object]]', manifest['blocks'])
+        existing_index = next(
+            (index for index, entry in enumerate(blocks) if entry.get('block_id') == block_id),
+            None,
+        )
+        entry: dict[str, object] = {'block_id': block_id, 'block': block, 'position': position}
+        if existing_index is not None:
+            if blocks[existing_index].get('position') == position:
+                blocks[existing_index] = entry
+                return False
+            blocks.pop(existing_index)
+        blocks.insert(self._insertion_index(blocks, position), entry)
+        return existing_index is None
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def remove_block(self, doc: DocumentHandle, block_id: str) -> dict[str, object]:
@@ -399,7 +422,7 @@ class DocumentsToolSet:
             if overwrite:
                 temporary = self._output_dir / f'.{target.name}.{uuid.uuid4().hex}.tmp'
                 temporary.write_bytes(raw)
-                _replace_with_retry(temporary, target)
+                replace_with_retry(temporary, target)
             else:
                 with target.open('xb') as stream:
                     stream.write(raw)
@@ -665,4 +688,4 @@ class DocumentsToolSet:
             json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n',
             encoding='utf-8',
         )
-        _replace_with_retry(temporary_path, manifest_path)
+        replace_with_retry(temporary_path, manifest_path)

@@ -18,6 +18,7 @@ from .output_schemas import (
     LIST_FOLDER_OUTPUT,
     SEARCH_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 
 def _extract_dropbox_path(candidate: Any) -> str:
@@ -163,8 +164,7 @@ class DropboxToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not token:
-            raise ValueError('token is required')
+        require(token=token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -434,10 +434,7 @@ class DropboxToolSet:
         settings: dict[str, Any] = {}
         if require_password:
             settings['require_password'] = True
-        if link_password is not None:
-            settings['link_password'] = link_password
-        if audience is not None:
-            settings['audience'] = audience
+        settings.update(without_none({'link_password': link_password, 'audience': audience}))
         payload: dict[str, Any] = {'path': path}
         if settings:
             payload['settings'] = settings
@@ -454,11 +451,7 @@ class DropboxToolSet:
 
         Returns the raw provider response with ``links[]`` and ``cursor``.
         """
-        payload: dict[str, Any] = {}
-        if path is not None:
-            payload['path'] = path
-        if cursor is not None:
-            payload['cursor'] = cursor
+        payload: dict[str, Any] = without_none({'path': path, 'cursor': cursor})
         return self._rpc('/2/sharing/list_shared_links', payload)
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)

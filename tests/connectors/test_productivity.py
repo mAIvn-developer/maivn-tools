@@ -268,7 +268,7 @@ def test_google_sheets_update_values_accepts_dict_input() -> None:
     connector, transport = _sheets()
     transport.enqueue(json_response({'spreadsheetId': 's1'}))
     connector.update_values({'file_id': 's1'}, 'A1:B2', values=[[1, 2]])
-    assert '/v4/spreadsheets/s1/values/A1:B2' in transport.requests[0].url
+    assert '/v4/spreadsheets/s1/values/A1%3AB2' in transport.requests[0].url
 
 
 def test_google_sheets_destructive_markers() -> None:

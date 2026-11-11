@@ -13,12 +13,15 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import text_id_from
 from .output_schemas import (
     LIST_APPLICATIONS_OUTPUT,
     LIST_SYSTEMS_OUTPUT,
     LIST_USER_GROUPS_OUTPUT,
     LIST_USERS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
+from ...runtime._paths import segment
 
 
 @toolset(prefix='jumpcloud')
@@ -49,8 +52,7 @@ class JumpCloudToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -145,15 +147,11 @@ class JumpCloudToolSet:
 
     @staticmethod
     def _resolve_user_id(user_or_id: Any) -> str:
-        if isinstance(user_or_id, str) and user_or_id:
-            return user_or_id
-        if isinstance(user_or_id, dict):
-            mapping: dict[str, Any] = cast('dict[str, Any]', user_or_id)
-            for key in ('user_id', '_id', 'id'):
-                value: Any = mapping.get(key)
-                if isinstance(value, str) and value:
-                    return value
-        raise ValueError("expected a user id string or a user dict with '_id'")
+        return text_id_from(
+            user_or_id,
+            ('user_id', '_id', 'id'),
+            "expected a user id string or a user dict with '_id'",
+        )
 
     @staticmethod
     def _coerce_results(payload: Any) -> list[dict[str, Any]]:
@@ -190,11 +188,11 @@ class JumpCloudToolSet:
         """
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'skip': skip, 'limit': limit}
-        if filter is not None:
-            params['filter'] = filter
-        if search is not None:
-            params['search'] = search
+        params: dict[str, Any] = {
+            'skip': skip,
+            'limit': limit,
+            **without_none({'filter': filter, 'search': search}),
+        }
         payload = self._client.get('/api/systemusers', params=params).json()
         raw_users = self._coerce_results(payload)
         summaries = [
@@ -213,9 +211,8 @@ class JumpCloudToolSet:
         Returns the raw user resource — includes attributes, MFA settings,
         and last sign-in details.
         """
-        if not user_id:
-            raise ValueError('user_id is required')
-        return self._client.get(f'/api/systemusers/{user_id}').json()
+        require(user_id=user_id)
+        return self._client.get(f'/api/systemusers/{segment(user_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_user(
@@ -232,15 +229,12 @@ class JumpCloudToolSet:
         Returns the new user resource. Confirm the email and group
         membership plans with the user before calling.
         """
-        if not username or not email:
-            raise ValueError('username and email are required')
-        body: dict[str, Any] = {'username': username, 'email': email}
-        if firstname is not None:
-            body['firstname'] = firstname
-        if lastname is not None:
-            body['lastname'] = lastname
-        if password is not None:
-            body['password'] = password
+        require(username=username, email=email)
+        body: dict[str, Any] = {
+            'username': username,
+            'email': email,
+            **without_none({'firstname': firstname, 'lastname': lastname, 'password': password}),
+        }
         return self._client.post('/api/systemusers', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -259,18 +253,17 @@ class JumpCloudToolSet:
         suspending or modifying identity attributes.
         """
         resolved_id = self._resolve_user_id(user_id)
-        body: dict[str, Any] = {}
-        if firstname is not None:
-            body['firstname'] = firstname
-        if lastname is not None:
-            body['lastname'] = lastname
-        if suspended is not None:
-            body['suspended'] = suspended
-        if attributes is not None:
-            body['attributes'] = attributes
+        body: dict[str, Any] = without_none(
+            {
+                'firstname': firstname,
+                'lastname': lastname,
+                'suspended': suspended,
+                'attributes': attributes,
+            }
+        )
         if not body:
             raise ValueError('at least one update field is required')
-        return self._client.put(f'/api/systemusers/{resolved_id}', json=body).json()
+        return self._client.put(f'/api/systemusers/{segment(resolved_id)}', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_user(self, user_id: Any) -> dict[str, Any]:
@@ -281,7 +274,7 @@ class JumpCloudToolSet:
         calling. Returns ``{"user_id": ..., "deleted": True, "status": ...}``.
         """
         resolved_id = self._resolve_user_id(user_id)
-        response = self._client.delete(f'/api/systemusers/{resolved_id}')
+        response = self._client.delete(f'/api/systemusers/{segment(resolved_id)}')
         return {'user_id': resolved_id, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -326,13 +319,12 @@ class JumpCloudToolSet:
         ``remove``. Removing a user from a group revokes any group-based
         access.
         """
-        if not group_id:
-            raise ValueError('group_id is required')
+        require(group_id=group_id)
         resolved_id = self._resolve_user_id(user_id)
         if op not in {'add', 'remove'}:
             raise ValueError('op must be add or remove')
         return self._client.post(
-            f'/api/v2/usergroups/{group_id}/members',
+            f'/api/v2/usergroups/{segment(group_id)}/members',
             json={'op': op, 'type': 'user', 'id': resolved_id},
         ).json()
 

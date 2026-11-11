@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_COMMENTS_OUTPUT, LIST_MEDIA_OUTPUT
+from ...runtime._payloads import require, without_none
 
 _API_VERSION = 'v25.0'
 
@@ -56,10 +58,9 @@ class InstagramToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
-        self._version = graph_version
+        self._version = segment(graph_version)
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
             auth=ApiKeyAuth(access_token, query_param='access_token'),
@@ -105,7 +106,10 @@ class InstagramToolSet:
         index: int,
         include_ids: bool,
     ) -> dict[str, Any]:
-        username = comment.get('username', '') or comment.get('from', {}).get('username', '')
+        author: Any = comment.get('from')
+        username = comment.get('username', '') or (
+            cast('dict[str, Any]', author).get('username', '') if isinstance(author, dict) else ''
+        )
         summary: dict[str, Any] = {
             'comment_ref': f'comment_{index}',
             'author': username,
@@ -131,7 +135,7 @@ class InstagramToolSet:
         if fields is not None:
             params['fields'] = ','.join(fields)
         return self._client.get(
-            self._path(f'/{ig_user_id}'),
+            self._path(f'/{segment(ig_user_id)}'),
             params=params or None,
         ).json()
 
@@ -178,7 +182,7 @@ class InstagramToolSet:
         if merged_fields:
             params['fields'] = ','.join(merged_fields)
         payload: dict[str, Any] = self._client.get(
-            self._path(f'/{ig_user_id}/media'),
+            self._path(f'/{segment(ig_user_id)}/media'),
             params=params,
         ).json()
         if not include_metadata:
@@ -208,7 +212,7 @@ class InstagramToolSet:
         if fields is not None:
             params['fields'] = ','.join(fields)
         return self._client.get(
-            self._path(f'/{media_id}'),
+            self._path(f'/{segment(media_id)}'),
             params=params or None,
         ).json()
 
@@ -235,21 +239,19 @@ class InstagramToolSet:
             raise ValueError('ig_user_id must be a non-empty string')
         if image_url is None and video_url is None and not children:
             raise ValueError('provide image_url, video_url, or children')
-        body: dict[str, Any] = {}
-        if image_url is not None:
-            body['image_url'] = image_url
-        if video_url is not None:
-            body['video_url'] = video_url
-        if caption is not None:
-            body['caption'] = caption
-        if media_type is not None:
-            body['media_type'] = media_type
-        if is_carousel_item is not None:
-            body['is_carousel_item'] = is_carousel_item
+        body: dict[str, Any] = without_none(
+            {
+                'image_url': image_url,
+                'video_url': video_url,
+                'caption': caption,
+                'media_type': media_type,
+                'is_carousel_item': is_carousel_item,
+            }
+        )
         if children is not None:
             body['children'] = ','.join(children)
         return self._client.post(
-            self._path(f'/{ig_user_id}/media'),
+            self._path(f'/{segment(ig_user_id)}/media'),
             json=body,
         ).json()
 
@@ -263,7 +265,7 @@ class InstagramToolSet:
         if not ig_user_id or not creation_id:
             raise ValueError('ig_user_id and creation_id must be non-empty')
         return self._client.post(
-            self._path(f'/{ig_user_id}/media_publish'),
+            self._path(f'/{segment(ig_user_id)}/media_publish'),
             json={'creation_id': creation_id},
         ).json()
 
@@ -277,7 +279,7 @@ class InstagramToolSet:
         if not container_id:
             raise ValueError('container_id must be a non-empty string')
         return self._client.get(
-            self._path(f'/{container_id}'),
+            self._path(f'/{segment(container_id)}'),
             params={'fields': 'status_code,status'},
         ).json()
 
@@ -304,7 +306,7 @@ class InstagramToolSet:
         if include_metadata:
             params['fields'] = 'username,text,timestamp,like_count'
         payload: dict[str, Any] = self._client.get(
-            self._path(f'/{media_id}/comments'),
+            self._path(f'/{segment(media_id)}/comments'),
             params=params,
         ).json()
         if not include_metadata:
@@ -333,7 +335,7 @@ class InstagramToolSet:
         if not comment_id or not message:
             raise ValueError('comment_id and message must be non-empty')
         return self._client.post(
-            self._path(f'/{comment_id}/replies'),
+            self._path(f'/{segment(comment_id)}/replies'),
             json={'message': message},
         ).json()
 
@@ -346,7 +348,7 @@ class InstagramToolSet:
         """
         if not comment_id:
             raise ValueError('comment_id must be a non-empty string')
-        return self._client.delete(self._path(f'/{comment_id}')).json()
+        return self._client.delete(self._path(f'/{segment(comment_id)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def hide_comment(self, comment_id: str, *, hide: bool = True) -> dict[str, Any]:
@@ -358,7 +360,7 @@ class InstagramToolSet:
         if not comment_id:
             raise ValueError('comment_id must be a non-empty string')
         return self._client.post(
-            self._path(f'/{comment_id}'),
+            self._path(f'/{segment(comment_id)}'),
             json={'hide': hide},
         ).json()
 
@@ -377,7 +379,7 @@ class InstagramToolSet:
         if not media_id or not metric:
             raise ValueError('media_id and metric must be non-empty')
         return self._client.get(
-            self._path(f'/{media_id}/insights'),
+            self._path(f'/{segment(media_id)}/insights'),
             params={'metric': ','.join(metric)},
         ).json()
 
@@ -398,13 +400,13 @@ class InstagramToolSet:
         """
         if not ig_user_id or not metric:
             raise ValueError('ig_user_id and metric must be non-empty')
-        params: dict[str, Any] = {'metric': ','.join(metric), 'period': period}
-        if since is not None:
-            params['since'] = since
-        if until is not None:
-            params['until'] = until
+        params: dict[str, Any] = {
+            'metric': ','.join(metric),
+            'period': period,
+            **without_none({'since': since, 'until': until}),
+        }
         return self._client.get(
-            self._path(f'/{ig_user_id}/insights'),
+            self._path(f'/{segment(ig_user_id)}/insights'),
             params=params,
         ).json()
 
@@ -417,4 +419,4 @@ class InstagramToolSet:
         """
         if not ig_user_id:
             raise ValueError('ig_user_id must be a non-empty string')
-        return self._client.get(self._path(f'/{ig_user_id}/stories')).json()
+        return self._client.get(self._path(f'/{segment(ig_user_id)}/stories')).json()

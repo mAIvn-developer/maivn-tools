@@ -14,6 +14,7 @@ from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
 from .output_schemas import LIST_MAILING_LISTS_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='loops')
@@ -40,8 +41,7 @@ class LoopsToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -99,11 +99,8 @@ class LoopsToolSet:
         body: dict[str, Any] = {
             'transactionalId': transactional_id,
             'email': email,
+            **without_none({'dataVariables': data_variables, 'attachments': attachments}),
         }
-        if data_variables is not None:
-            body['dataVariables'] = data_variables
-        if attachments is not None:
-            body['attachments'] = attachments
         return self._client.post('/transactional', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -123,11 +120,7 @@ class LoopsToolSet:
             raise ValueError('provide email or user_id')
         if email and user_id:
             raise ValueError('provide only one of email or user_id')
-        params: dict[str, Any] = {}
-        if email is not None:
-            params['email'] = email
-        if user_id is not None:
-            params['userId'] = user_id
+        params: dict[str, Any] = without_none({'email': email, 'userId': user_id})
         return self._client.get('/contacts/find', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -148,15 +141,17 @@ class LoopsToolSet:
         """
         if not email:
             raise ValueError('email must be a non-empty string')
-        body: dict[str, Any] = {'email': email}
-        if first_name is not None:
-            body['firstName'] = first_name
-        if last_name is not None:
-            body['lastName'] = last_name
-        if user_group is not None:
-            body['userGroup'] = user_group
-        if user_id is not None:
-            body['userId'] = user_id
+        body: dict[str, Any] = {
+            'email': email,
+            **without_none(
+                {
+                    'firstName': first_name,
+                    'lastName': last_name,
+                    'userGroup': user_group,
+                    'userId': user_id,
+                }
+            ),
+        }
         if attributes is not None:
             body.update(attributes)
         if mailing_lists is not None:
@@ -189,11 +184,7 @@ class LoopsToolSet:
         """
         if not email and not user_id:
             raise ValueError('provide email or user_id')
-        body: dict[str, Any] = {}
-        if email is not None:
-            body['email'] = email
-        if user_id is not None:
-            body['userId'] = user_id
+        body: dict[str, Any] = without_none({'email': email, 'userId': user_id})
         return self._client.post('/contacts/delete', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -241,13 +232,15 @@ class LoopsToolSet:
             raise ValueError('event_name must be a non-empty string')
         if not email and not user_id:
             raise ValueError('provide email or user_id')
-        body: dict[str, Any] = {'eventName': event_name}
-        if email is not None:
-            body['email'] = email
-        if user_id is not None:
-            body['userId'] = user_id
-        if event_properties is not None:
-            body['eventProperties'] = event_properties
-        if mailing_lists is not None:
-            body['mailingLists'] = mailing_lists
+        body: dict[str, Any] = {
+            'eventName': event_name,
+            **without_none(
+                {
+                    'email': email,
+                    'userId': user_id,
+                    'eventProperties': event_properties,
+                    'mailingLists': mailing_lists,
+                }
+            ),
+        }
         return self._client.post('/events/send', json=body).json()

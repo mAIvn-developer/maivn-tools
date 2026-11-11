@@ -1,8 +1,9 @@
 """Binance Spot REST API connector.
 
 Signed endpoints require HMAC SHA256 of the query string with the API
-secret. This connector takes an :class:`AuthStrategy` so callers can
-plug in their own signer. Public endpoints work without signing.
+secret. Given ``api_secret``, this connector signs them itself: it adds
+``timestamp`` and ``signature`` to every signed request. A caller can
+still pass its own :class:`AuthStrategy`. Public endpoints are not signed.
 
 Order tools place real orders against the authenticated Binance
 account and are marked destructive. Pass ``test=True`` to
@@ -15,6 +16,10 @@ host, point ``base_url`` at ``https://testnet.binance.vision``.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import time
+import urllib.parse
 from typing import Any, cast
 
 from maivn import toolify, toolset
@@ -25,42 +30,45 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import select_id_from_value
+from ...runtime._payloads import require, without_none
 
 # MARK: - Helpers
 
 
-def _select_id_from_value(
-    value: Any,
-    keys: tuple[str, ...],
-) -> str | None:
-    """Walk a dict/list/string structure and return the first matching ID."""
-    if isinstance(value, str):
-        text = value.strip()
-        return text or None
-    if isinstance(value, int) and not isinstance(value, bool):
-        if value == 0:
-            return None
-        return str(value)
-    if isinstance(value, dict):
-        mapping = cast('dict[Any, Any]', value)
-        for key in keys:
-            candidate: Any = mapping.get(key)
-            resolved = _select_id_from_value(candidate, keys)
-            if resolved is not None:
-                return resolved
-        for nested in mapping.values():
-            if isinstance(nested, dict | list | tuple):
-                resolved = _select_id_from_value(nested, keys)
-                if resolved is not None:
-                    return resolved
-        return None
-    if isinstance(value, list | tuple):
-        sequence = cast('list[Any] | tuple[Any, ...]', value)
-        for item in sequence:
-            resolved = _select_id_from_value(item, keys)
-            if resolved is not None:
-                return resolved
-    return None
+# MARK: - Signing
+
+
+class _BinanceSigner(AuthStrategy):
+    """Send the API key and sign SIGNED requests (HMAC SHA256 of the query string)."""
+
+    mode = AuthMode.API_KEY
+
+    def __init__(self, api_key: str, api_secret: str) -> None:
+        self._api_key = api_key
+        self._api_secret = api_secret
+
+    def apply(self, request: dict[str, Any]) -> dict[str, Any]:
+        headers = dict(request.get('headers') or {})
+        headers['X-MBX-APIKEY'] = self._api_key
+        request['headers'] = headers
+        params: dict[str, Any] = dict(request.get('params') or {})
+        # Binance marks a SIGNED endpoint by its timestamp parameter.
+        if 'timestamp' not in params:
+            return request
+        params.pop('signature', None)
+        # Sign the exact query string the transport sends; signed tools send no body.
+        query = urllib.parse.urlencode(params, doseq=True)
+        params['signature'] = hmac.new(
+            self._api_secret.encode('utf-8'), query.encode('utf-8'), hashlib.sha256
+        ).hexdigest()
+        request['params'] = params
+        return request
+
+
+def _signed(params: dict[str, Any]) -> dict[str, Any]:
+    """Return ``params`` with the current millisecond ``timestamp`` last."""
+    return {**params, 'timestamp': round(time.time() * 1000)}
 
 
 # MARK: - Connector
@@ -72,7 +80,11 @@ class BinanceToolSet:
 
     Args:
         api_key: Binance API key (sent as the ``X-MBX-APIKEY`` header).
-        auth: Optional custom :class:`AuthStrategy` (for HMAC signing).
+        api_secret: Binance secret key. When given, signed endpoints are
+            signed here; without it they are sent unsigned unless ``auth``
+            signs them.
+        auth: Optional custom :class:`AuthStrategy`; takes precedence over
+            ``api_secret``.
         base_url: Defaults to live Binance. Use
             ``"https://testnet.binance.vision"`` for the testnet sandbox.
     """
@@ -93,19 +105,23 @@ class BinanceToolSet:
         self,
         *,
         api_key: str,
+        api_secret: str | None = None,
         auth: AuthStrategy | None = None,
         base_url: str = 'https://api.binance.com',
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
-        # Always set X-MBX-APIKEY; callers can layer their own signer over
-        # the params via a custom transport / auth.
+        if auth is None:
+            auth = (
+                _BinanceSigner(api_key, api_secret)
+                if api_secret
+                else ApiKeyAuth(api_key, header='X-MBX-APIKEY')
+            )
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
-            auth=auth or ApiKeyAuth(api_key, header='X-MBX-APIKEY'),
+            auth=auth,
             transport=transport,
             default_headers={'Accept': 'application/json'},
         )
@@ -193,11 +209,8 @@ class BinanceToolSet:
             'symbol': symbol,
             'interval': interval,
             'limit': limit,
+            **without_none({'startTime': start_time, 'endTime': end_time}),
         }
-        if start_time is not None:
-            params['startTime'] = start_time
-        if end_time is not None:
-            params['endTime'] = end_time
         return self._client.get('/api/v3/klines', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -236,35 +249,25 @@ class BinanceToolSet:
     def account(
         self,
         *,
-        timestamp: int,
-        signature: str,
         recv_window: int | None = None,
     ) -> dict[str, Any]:
         """Return account info (balances per asset, account type, permissions).
 
-        Caller must provide ``timestamp`` (ms since epoch) and
-        ``signature`` (HMAC-SHA256 of the query string). Returns
-        Binance's ``{"makerCommission": ..., "balances": [...], ...}``
-        payload.
+        Signed. Returns Binance's ``{"makerCommission": ...,
+        "balances": [...], ...}`` payload.
 
         ``recv_window`` (max 60000) sets the millisecond tolerance for
-        clock drift; when supplied it is sent as ``recvWindow`` and must
-        be included in the signed payload (the HMAC) by the caller.
+        clock drift; when supplied it is sent as ``recvWindow``.
         """
-        params: dict[str, Any] = {'timestamp': timestamp, 'signature': signature}
-        if recv_window is not None:
-            params['recvWindow'] = recv_window
         return self._client.get(
             '/api/v3/account',
-            params=params,
+            params=_signed(without_none({'recvWindow': recv_window})),
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_open_orders(
         self,
         *,
-        timestamp: int,
-        signature: str,
         symbol: str | None = None,
         include_ids: bool = False,
         raw: bool = False,
@@ -283,17 +286,11 @@ class BinanceToolSet:
         Binance response.
 
         ``recv_window`` (max 60000) sets the millisecond tolerance for
-        clock drift; when supplied it is sent as ``recvWindow`` and must
-        be included in the signed payload (the HMAC) by the caller.
+        clock drift; when supplied it is sent as ``recvWindow``.
         """
-        params: dict[str, Any] = {'timestamp': timestamp, 'signature': signature}
-        if symbol is not None:
-            params['symbol'] = symbol
-        if recv_window is not None:
-            params['recvWindow'] = recv_window
         payload: Any = self._client.get(
             '/api/v3/openOrders',
-            params=params,
+            params=_signed(without_none({'symbol': symbol, 'recvWindow': recv_window})),
         ).json()
         if raw:
             return payload
@@ -336,8 +333,6 @@ class BinanceToolSet:
         quote_order_qty: str | None = None,
         price: str | None = None,
         time_in_force: str | None = None,
-        timestamp: int,
-        signature: str,
         test: bool = False,
         recv_window: int | None = None,
     ) -> dict[str, Any]:
@@ -351,40 +346,33 @@ class BinanceToolSet:
         submitting.
 
         ``recv_window`` (max 60000) sets the millisecond tolerance for
-        clock drift; when supplied it is sent as ``recvWindow`` and must
-        be included in the signed payload (the HMAC) by the caller.
+        clock drift; when supplied it is sent as ``recvWindow``.
         """
-        if not symbol or not side or not type:
-            raise ValueError('symbol, side, and type are required')
+        require(symbol=symbol, side=side, type=type)
         if side not in {'BUY', 'SELL'}:
             raise ValueError('side must be BUY or SELL')
         params: dict[str, Any] = {
             'symbol': symbol,
             'side': side,
             'type': type,
-            'timestamp': timestamp,
-            'signature': signature,
+            **without_none(
+                {
+                    'quantity': quantity,
+                    'quoteOrderQty': quote_order_qty,
+                    'price': price,
+                    'timeInForce': time_in_force,
+                    'recvWindow': recv_window,
+                }
+            ),
         }
-        if quantity is not None:
-            params['quantity'] = quantity
-        if quote_order_qty is not None:
-            params['quoteOrderQty'] = quote_order_qty
-        if price is not None:
-            params['price'] = price
-        if time_in_force is not None:
-            params['timeInForce'] = time_in_force
-        if recv_window is not None:
-            params['recvWindow'] = recv_window
         path = '/api/v3/order/test' if test else '/api/v3/order'
-        return self._client.post(path, params=params).json()
+        return self._client.post(path, params=_signed(params)).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def cancel_order(
         self,
         *,
         symbol: str,
-        timestamp: int,
-        signature: str,
         order: Any = None,
         order_id: int | None = None,
         orig_client_order_id: str | None = None,
@@ -398,32 +386,30 @@ class BinanceToolSet:
         Binance.
 
         ``recv_window`` (max 60000) sets the millisecond tolerance for
-        clock drift; when supplied it is sent as ``recvWindow`` and must
-        be included in the signed payload (the HMAC) by the caller.
+        clock drift; when supplied it is sent as ``recvWindow``.
         """
         if not symbol:
             raise ValueError('symbol must be a non-empty string')
         if order is not None and order_id is None and orig_client_order_id is None:
-            resolved_id = _select_id_from_value(order, ('order_id', 'orderId'))
+            resolved_id = select_id_from_value(order, ('order_id', 'orderId'))
             if resolved_id and resolved_id.isdigit():
                 order_id = int(resolved_id)
             elif resolved_id:
                 orig_client_order_id = resolved_id
             else:
-                client_id = _select_id_from_value(order, ('client_order_id', 'clientOrderId'))
+                client_id = select_id_from_value(order, ('client_order_id', 'clientOrderId'))
                 if client_id:
                     orig_client_order_id = client_id
         if order_id is None and orig_client_order_id is None:
             raise ValueError('provide order, order_id, or orig_client_order_id')
         params: dict[str, Any] = {
             'symbol': symbol,
-            'timestamp': timestamp,
-            'signature': signature,
+            **without_none(
+                {
+                    'orderId': order_id,
+                    'origClientOrderId': orig_client_order_id,
+                    'recvWindow': recv_window,
+                }
+            ),
         }
-        if order_id is not None:
-            params['orderId'] = order_id
-        if orig_client_order_id is not None:
-            params['origClientOrderId'] = orig_client_order_id
-        if recv_window is not None:
-            params['recvWindow'] = recv_window
-        return self._client.delete('/api/v3/order', params=params).json()
+        return self._client.delete('/api/v3/order', params=_signed(params)).json()

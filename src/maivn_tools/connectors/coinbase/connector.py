@@ -23,6 +23,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import without_none
 
 # MARK: Helpers
 
@@ -171,7 +173,7 @@ class CoinbaseToolSet:
         """
         if not account_uuid:
             raise ValueError('account_uuid must be a non-empty string')
-        return self._client.get(f'/api/v3/brokerage/accounts/{account_uuid}').json()
+        return self._client.get(f'/api/v3/brokerage/accounts/{segment(account_uuid)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_products(
@@ -239,7 +241,7 @@ class CoinbaseToolSet:
         """Return full details for one trading pair (e.g. ``"BTC-USD"``)."""
         if not product_id:
             raise ValueError('product_id must be a non-empty string')
-        return self._client.get(f'/api/v3/brokerage/products/{product_id}').json()
+        return self._client.get(f'/api/v3/brokerage/products/{segment(product_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_product_candles(
@@ -260,7 +262,7 @@ class CoinbaseToolSet:
         if not product_id:
             raise ValueError('product_id must be a non-empty string')
         return self._client.get(
-            f'/api/v3/brokerage/products/{product_id}/candles',
+            f'/api/v3/brokerage/products/{segment(product_id)}/candles',
             params={'start': start, 'end': end, 'granularity': granularity},
         ).json()
 
@@ -281,7 +283,7 @@ class CoinbaseToolSet:
         if limit < 1 or limit > 1000:
             raise ValueError('limit must be between 1 and 1000')
         return self._client.get(
-            f'/api/v3/brokerage/products/{product_id}/ticker',
+            f'/api/v3/brokerage/products/{segment(product_id)}/ticker',
             params={'limit': limit},
         ).json()
 
@@ -374,13 +376,10 @@ class CoinbaseToolSet:
         """
         if limit < 1 or limit > 1000:
             raise ValueError('limit must be between 1 and 1000')
-        params: dict[str, Any] = {'limit': limit}
-        if order_id is not None:
-            params['order_id'] = order_id
-        if product_id is not None:
-            params['product_id'] = product_id
-        if cursor is not None:
-            params['cursor'] = cursor
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'order_id': order_id, 'product_id': product_id, 'cursor': cursor}),
+        }
         return self._client.get(
             '/api/v3/brokerage/orders/historical/fills',
             params=params,

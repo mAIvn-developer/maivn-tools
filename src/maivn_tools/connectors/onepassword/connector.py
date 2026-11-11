@@ -13,12 +13,16 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import text_id_from
 from .output_schemas import (
     DELETE_ITEM_OUTPUT,
     HEARTBEAT_OUTPUT,
     LIST_ITEMS_OUTPUT,
     LIST_VAULTS_OUTPUT,
 )
+from ...runtime._payloads import dict_items, require
+from ...runtime._paths import segment
+from ...runtime.errors import ConnectorError
 
 
 @toolset(prefix='onepassword')
@@ -51,8 +55,7 @@ class OnePasswordToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not base_url or not access_token:
-            raise ValueError('base_url and access_token are required')
+        require(base_url=base_url, access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -69,14 +72,6 @@ class OnePasswordToolSet:
         return self._client
 
     # MARK: - Summary helpers
-
-    @staticmethod
-    def _dict_list(payload: object) -> list[dict[str, Any]]:
-        """Coerce a JSON payload into a list of dicts, dropping non-dicts."""
-        if not isinstance(payload, list):
-            return []
-        items = cast('list[object]', payload)
-        return [cast('dict[str, Any]', entry) for entry in items if isinstance(entry, dict)]
 
     @staticmethod
     def _vault_summary(
@@ -128,27 +123,15 @@ class OnePasswordToolSet:
 
     @staticmethod
     def _resolve_vault_id(vault_or_id: Any) -> str:
-        if isinstance(vault_or_id, str) and vault_or_id:
-            return vault_or_id
-        if isinstance(vault_or_id, dict):
-            vault_dict = cast('dict[str, Any]', vault_or_id)
-            for key in ('vault_id', 'id'):
-                value: object = vault_dict.get(key)
-                if isinstance(value, str) and value:
-                    return value
-        raise ValueError("expected a vault id string or a vault dict with 'id'")
+        return text_id_from(
+            vault_or_id, ('vault_id', 'id'), "expected a vault id string or a vault dict with 'id'"
+        )
 
     @staticmethod
     def _resolve_item_id(item_or_id: Any) -> str:
-        if isinstance(item_or_id, str) and item_or_id:
-            return item_or_id
-        if isinstance(item_or_id, dict):
-            item_dict = cast('dict[str, Any]', item_or_id)
-            for key in ('item_id', 'id'):
-                value: object = item_dict.get(key)
-                if isinstance(value, str) and value:
-                    return value
-        raise ValueError("expected an item id string or an item dict with 'id'")
+        return text_id_from(
+            item_or_id, ('item_id', 'id'), "expected an item id string or an item dict with 'id'"
+        )
 
     # MARK: - Tools
 
@@ -167,7 +150,7 @@ class OnePasswordToolSet:
         follow-up tool needs them.
         """
         payload: object = self._client.get('/v1/vaults').json()
-        raw_vaults = self._dict_list(payload)
+        raw_vaults = dict_items(payload)
         summaries = [
             self._vault_summary(vault, index=index, include_ids=include_ids)
             for index, vault in enumerate(raw_vaults, start=1)
@@ -181,9 +164,8 @@ class OnePasswordToolSet:
         Returns the raw vault resource (``id``, ``name``, ``description``,
         ``attributeVersion``, ``contentVersion``, ``items``).
         """
-        if not vault_id:
-            raise ValueError('vault_id is required')
-        return self._client.get(f'/v1/vaults/{vault_id}').json()
+        require(vault_id=vault_id)
+        return self._client.get(f'/v1/vaults/{segment(vault_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_ITEMS_OUTPUT)
@@ -208,9 +190,9 @@ class OnePasswordToolSet:
         if filter is not None:
             params['filter'] = filter
         payload: object = self._client.get(
-            f'/v1/vaults/{resolved_id}/items', params=params or None
+            f'/v1/vaults/{segment(resolved_id)}/items', params=params or None
         ).json()
-        raw_items = self._dict_list(payload)
+        raw_items = dict_items(payload)
         summaries = [
             self._item_summary(item, index=index, include_ids=include_ids)
             for index, item in enumerate(raw_items, start=1)
@@ -227,7 +209,9 @@ class OnePasswordToolSet:
         """
         resolved_vault_id = self._resolve_vault_id(vault_id)
         resolved_item_id = self._resolve_item_id(item_id)
-        return self._client.get(f'/v1/vaults/{resolved_vault_id}/items/{resolved_item_id}').json()
+        return self._client.get(
+            f'/v1/vaults/{segment(resolved_vault_id)}/items/{segment(resolved_item_id)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_item(
@@ -242,9 +226,8 @@ class OnePasswordToolSet:
         storing new secrets.
         """
         resolved_vault_id = self._resolve_vault_id(vault_id)
-        if not item:
-            raise ValueError('item is required')
-        return self._client.post(f'/v1/vaults/{resolved_vault_id}/items', json=item).json()
+        require(item=item)
+        return self._client.post(f'/v1/vaults/{segment(resolved_vault_id)}/items', json=item).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_item(
@@ -261,10 +244,9 @@ class OnePasswordToolSet:
         """
         resolved_vault_id = self._resolve_vault_id(vault_id)
         resolved_item_id = self._resolve_item_id(item_id)
-        if not item:
-            raise ValueError('item is required')
+        require(item=item)
         return self._client.put(
-            f'/v1/vaults/{resolved_vault_id}/items/{resolved_item_id}', json=item
+            f'/v1/vaults/{segment(resolved_vault_id)}/items/{segment(resolved_item_id)}', json=item
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -282,10 +264,9 @@ class OnePasswordToolSet:
         """
         resolved_vault_id = self._resolve_vault_id(vault_id)
         resolved_item_id = self._resolve_item_id(item_id)
-        if not ops:
-            raise ValueError('ops is required')
+        require(ops=ops)
         return self._client.patch(
-            f'/v1/vaults/{resolved_vault_id}/items/{resolved_item_id}',
+            f'/v1/vaults/{segment(resolved_vault_id)}/items/{segment(resolved_item_id)}',
             json=ops,
         ).json()
 
@@ -299,7 +280,9 @@ class OnePasswordToolSet:
         """
         resolved_vault_id = self._resolve_vault_id(vault_id)
         resolved_item_id = self._resolve_item_id(item_id)
-        response = self._client.delete(f'/v1/vaults/{resolved_vault_id}/items/{resolved_item_id}')
+        response = self._client.delete(
+            f'/v1/vaults/{segment(resolved_vault_id)}/items/{segment(resolved_item_id)}'
+        )
         return {'item_id': resolved_item_id, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -317,7 +300,7 @@ class OnePasswordToolSet:
         resolved_vault_id = self._resolve_vault_id(vault_id)
         resolved_item_id = self._resolve_item_id(item_id)
         return self._client.get(
-            f'/v1/vaults/{resolved_vault_id}/items/{resolved_item_id}/files'
+            f'/v1/vaults/{segment(resolved_vault_id)}/items/{segment(resolved_item_id)}/files'
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -328,5 +311,10 @@ class OnePasswordToolSet:
         Returns ``{"status": ..., "alive": bool}``. Useful as a quick
         connectivity check.
         """
-        response = self._client.get('/heartbeat')
-        return {'status': response.status, 'alive': response.status < 400}
+        # The client raises for every status >= 400 and for transport failures,
+        # so those are the 'not alive' answers.
+        try:
+            response = self._client.get('/heartbeat')
+        except ConnectorError as error:
+            return {'status': error.status, 'alive': False}
+        return {'status': response.status, 'alive': True}

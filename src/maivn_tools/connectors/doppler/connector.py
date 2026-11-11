@@ -18,6 +18,7 @@ from .output_schemas import (
     LIST_PROJECTS_OUTPUT,
     LIST_SECRETS_OUTPUT,
 )
+from ...runtime._payloads import require
 
 
 @toolset(prefix='doppler')
@@ -48,8 +49,7 @@ class DopplerToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not token:
-            raise ValueError('token is required')
+        require(token=token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -176,8 +176,7 @@ class DopplerToolSet:
         description: str | None = None,
     ) -> dict[str, Any]:
         """Create a Doppler project."""
-        if not name:
-            raise ValueError('name is required')
+        require(name=name)
         body: dict[str, Any] = {'name': name}
         if description is not None:
             body['description'] = description
@@ -190,8 +189,7 @@ class DopplerToolSet:
         Destructive and unrecoverable. Confirm with the user before
         calling.
         """
-        if not project:
-            raise ValueError('project is required')
+        require(project=project)
         return self._client.delete('/v3/projects/project', json={'project': project}).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -210,8 +208,7 @@ class DopplerToolSet:
         Returns ``{"configs": [...]}`` with ``config_ref``, ``name``,
         ``environment``, ``root``, ``locked``.
         """
-        if not project:
-            raise ValueError('project is required')
+        require(project=project)
         params: dict[str, Any] = {
             'project': project,
             'page': page,
@@ -254,8 +251,7 @@ class DopplerToolSet:
         an explicit, intentional choice — treat the result as sensitive).
         Use get_secret for a single targeted read.
         """
-        if not project or not config:
-            raise ValueError('project and config are required')
+        require(project=project, config=config)
         payload: Any = self._client.get(
             '/v3/configs/config/secrets',
             params={
@@ -289,8 +285,7 @@ class DopplerToolSet:
         Returns the raw Doppler payload with the ``value`` block. Treat
         as sensitive — do not echo into a final user-facing answer.
         """
-        if not project or not config or not name:
-            raise ValueError('project, config, and name are required')
+        require(project=project, config=config, name=name)
         return self._client.get(
             '/v3/configs/config/secret',
             params={'project': project, 'config': config, 'name': name},
@@ -309,8 +304,7 @@ class DopplerToolSet:
         Returns the Doppler response. Confirm with the user before
         rotating production secrets.
         """
-        if not project or not config or not secrets:
-            raise ValueError('project, config, and secrets are required')
+        require(project=project, config=config, secrets=secrets)
         return self._client.post(
             '/v3/configs/config/secrets',
             json={
@@ -330,14 +324,18 @@ class DopplerToolSet:
     ) -> dict[str, Any]:
         """Download all secret values for a config (sensitive).
 
-        Returns the raw Doppler payload in the requested format. Treat as
+        Returns the decoded JSON payload for format='json'; other formats
+        return {"format": <format>, "content": <text>}. Treat as
         sensitive — do not echo into a final user-facing answer.
         """
-        if not project or not config:
-            raise ValueError('project and config are required')
+        require(project=project, config=config)
         if format not in {'json', 'env', 'docker', 'yaml', 'env-no-quotes'}:
             raise ValueError('format must be json/env/docker/yaml/env-no-quotes')
-        return self._client.get(
+        response = self._client.get(
             '/v3/configs/config/secrets/download',
             params={'project': project, 'config': config, 'format': format},
-        ).json()
+        )
+        if format == 'json':
+            return response.json()
+        # env, docker, yaml and env-no-quotes are text documents, not JSON.
+        return {'format': format, 'content': response.text()}

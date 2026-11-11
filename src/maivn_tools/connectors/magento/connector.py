@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from typing import Any, cast
-from urllib.parse import quote
 
 from maivn import tool_output, toolify, toolset
 
@@ -13,27 +12,16 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import coerce_sku
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_CUSTOMERS_OUTPUT,
     LIST_ORDERS_OUTPUT,
     LIST_PRODUCTS_OUTPUT,
 )
+from ...runtime._payloads import require
 
 # MARK: Helpers
-
-
-def _coerce_sku(candidate: Any) -> str:
-    """Accept a dict from list/get or a raw SKU string and return the SKU."""
-    if isinstance(candidate, dict):
-        mapping = cast(dict[str, Any], candidate)
-        for key in ('sku', 'product_sku'):
-            value = mapping.get(key)
-            if isinstance(value, str) and value:
-                return value
-    if isinstance(candidate, str) and candidate:
-        return candidate
-    type_name = type(cast(object, candidate)).__name__
-    raise ValueError(f'sku is required (got: {type_name})')
 
 
 # MARK: ToolSet
@@ -63,8 +51,7 @@ class MagentoToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not base_url or not access_token:
-            raise ValueError('base_url and access_token are required')
+        require(base_url=base_url, access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -198,7 +185,7 @@ class MagentoToolSet:
         """
         if not sku:
             raise ValueError('sku must be a non-empty string')
-        return self._client.get(f'/rest/V1/products/{quote(sku, safe="")}').json()
+        return self._client.get(f'/rest/V1/products/{segment(sku)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def upsert_product(self, product: dict[str, Any]) -> dict[str, Any]:
@@ -212,7 +199,7 @@ class MagentoToolSet:
         if not sku:
             raise ValueError('product.sku is required')
         return self._client.put(
-            f'/rest/V1/products/{quote(sku, safe="")}',
+            f'/rest/V1/products/{segment(sku)}',
             json={'product': product},
         ).json()
 
@@ -223,9 +210,9 @@ class MagentoToolSet:
         Tolerant inputs: ``sku`` may be a raw string or a dict returned by
         ``list_products`` / ``get_product``.
         """
-        resolved_sku = _coerce_sku(sku)
+        resolved_sku = coerce_sku(sku)
         return self._client.delete(
-            f'/rest/V1/products/{quote(resolved_sku, safe="")}',
+            f'/rest/V1/products/{segment(resolved_sku)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -271,7 +258,7 @@ class MagentoToolSet:
 
         Use after ``list_orders(include_ids=True)``.
         """
-        return self._client.get(f'/rest/V1/orders/{order_id}').json()
+        return self._client.get(f'/rest/V1/orders/{segment(order_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_CUSTOMERS_OUTPUT)
@@ -327,7 +314,7 @@ class MagentoToolSet:
         """
         if not sku:
             raise ValueError('sku must be a non-empty string')
-        quoted_sku = quote(sku, safe='')
+        quoted_sku = segment(sku)
         resolved_item_id = item_id
         if resolved_item_id is None:
             stock: dict[str, Any] = self._client.get(f'/rest/V1/stockItems/{quoted_sku}').json()
@@ -336,7 +323,7 @@ class MagentoToolSet:
             raise ValueError(f'could not resolve stock item_id for sku {sku!r}')
 
         return self._client.put(
-            f'/rest/V1/products/{quoted_sku}/stockItems/{resolved_item_id}',
+            f'/rest/V1/products/{quoted_sku}/stockItems/{segment(resolved_item_id)}',
             json={
                 'stockItem': {'qty': qty, 'is_in_stock': is_in_stock},
             },

@@ -43,6 +43,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._summaries import short_sha
 from .output_schemas import (
     GET_FILE_CONTENTS_OUTPUT,
     LIST_BRANCHES_OUTPUT,
@@ -51,8 +52,8 @@ from .output_schemas import (
     LIST_PULL_REQUESTS_OUTPUT,
     LIST_REPOSITORIES_OUTPUT,
 )
-
-_SHA_DISPLAY_LEN = 7
+from ...runtime._payloads import require, without_none
+from ...runtime._paths import path_segments, segment
 
 
 @toolset(prefix='bitbucket')
@@ -185,12 +186,6 @@ class BitbucketToolSet:
         raise ValueError("expected an int pr_id or a pull request dict with 'id'")
 
     # MARK: - Summary helpers
-
-    @staticmethod
-    def _short_sha(sha: Any) -> str:
-        if isinstance(sha, str) and sha:
-            return sha[:_SHA_DISPLAY_LEN]
-        return ''
 
     @staticmethod
     def _user_display(user: Any) -> str:
@@ -330,7 +325,7 @@ class BitbucketToolSet:
             'branch': (
                 cast(dict[str, Any], target).get('ref_name', '') if isinstance(target, dict) else ''
             ),
-            'short_sha': cls._short_sha(sha),
+            'short_sha': short_sha(sha),
             'creator': cls._user_display(pipeline.get('creator')),
             'created_on': pipeline.get('created_on', ''),
             'completed_on': pipeline.get('completed_on', ''),
@@ -352,7 +347,7 @@ class BitbucketToolSet:
         summary: dict[str, Any] = {
             'branch_ref': f'branch_{index}',
             'name': branch.get('name', ''),
-            'short_sha': cls._short_sha(sha),
+            'short_sha': short_sha(sha),
         }
         if include_ids and sha:
             summary['sha'] = sha
@@ -410,15 +405,13 @@ class BitbucketToolSet:
         """
         if not workspace:
             raise ValueError('workspace must be a non-empty string')
-        params: dict[str, Any] = {'page': page, 'pagelen': pagelen}
-        if role is not None:
-            params['role'] = role
-        if q is not None:
-            params['q'] = q
-        if sort is not None:
-            params['sort'] = sort
+        params: dict[str, Any] = {
+            'page': page,
+            'pagelen': pagelen,
+            **without_none({'role': role, 'q': q, 'sort': sort}),
+        }
         raw: Any = self._client.get(
-            f'/2.0/repositories/{workspace}',
+            f'/2.0/repositories/{segment(workspace)}',
             params=params,
         ).json()
         if not include_metadata or not isinstance(raw, dict):
@@ -450,7 +443,7 @@ class BitbucketToolSet:
         the raw repository resource.
         """
         ws, slug = self._resolve_workspace_repo(workspace, repo_slug)
-        return self._client.get(f'/2.0/repositories/{ws}/{slug}').json()
+        return self._client.get(f'/2.0/repositories/{segment(ws)}/{segment(slug)}').json()
 
     # MARK: - Pull requests
 
@@ -488,7 +481,7 @@ class BitbucketToolSet:
         if q is not None:
             params['q'] = q
         raw: Any = self._client.get(
-            f'/2.0/repositories/{ws}/{slug}/pullrequests',
+            f'/2.0/repositories/{segment(ws)}/{segment(slug)}/pullrequests',
             params=params,
         ).json()
         if not include_metadata or not isinstance(raw, dict):
@@ -519,7 +512,7 @@ class BitbucketToolSet:
         Returns the raw pull request resource.
         """
         return self._client.get(
-            f'/2.0/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}',
+            f'/2.0/repositories/{segment(workspace)}/{segment(repo_slug)}/pullrequests/{segment(pr_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -548,15 +541,14 @@ class BitbucketToolSet:
             'title': title,
             'source': {'branch': {'name': source_branch}},
             'destination': {'branch': {'name': destination_branch}},
+            **without_none(
+                {'description': description, 'close_source_branch': close_source_branch}
+            ),
         }
-        if description is not None:
-            payload['description'] = description
-        if close_source_branch is not None:
-            payload['close_source_branch'] = close_source_branch
         if reviewers is not None:
             payload['reviewers'] = [{'uuid': r} for r in reviewers]
         return self._client.post(
-            f'/2.0/repositories/{ws}/{slug}/pullrequests',
+            f'/2.0/repositories/{segment(ws)}/{segment(slug)}/pullrequests',
             json=payload,
         ).json()
 
@@ -589,12 +581,11 @@ class BitbucketToolSet:
             if merge_strategy not in {'merge_commit', 'squash', 'fast_forward'}:
                 raise ValueError('merge_strategy must be merge_commit/squash/fast_forward')
             payload['merge_strategy'] = merge_strategy
-        if message is not None:
-            payload['message'] = message
-        if close_source_branch is not None:
-            payload['close_source_branch'] = close_source_branch
+        payload.update(
+            without_none({'message': message, 'close_source_branch': close_source_branch})
+        )
         return self._client.post(
-            f'/2.0/repositories/{ws}/{slug}/pullrequests/{pid}/merge',
+            f'/2.0/repositories/{segment(ws)}/{segment(slug)}/pullrequests/{segment(pid)}/merge',
             json=payload or None,
         ).json()
 
@@ -610,7 +601,7 @@ class BitbucketToolSet:
         Returns the updated pull request resource (``state=DECLINED``).
         """
         return self._client.post(
-            f'/2.0/repositories/{workspace}/{repo_slug}/pullrequests/{pr_id}/decline',
+            f'/2.0/repositories/{segment(workspace)}/{segment(repo_slug)}/pullrequests/{segment(pr_id)}/decline',
         ).json()
 
     # MARK: - Issues
@@ -643,7 +634,7 @@ class BitbucketToolSet:
         if q is not None:
             params['q'] = q
         raw: Any = self._client.get(
-            f'/2.0/repositories/{ws}/{slug}/issues',
+            f'/2.0/repositories/{segment(ws)}/{segment(slug)}/issues',
             params=params,
         ).json()
         if not include_metadata or not isinstance(raw, dict):
@@ -691,7 +682,7 @@ class BitbucketToolSet:
         if priority is not None:
             payload['priority'] = priority
         return self._client.post(
-            f'/2.0/repositories/{ws}/{slug}/issues',
+            f'/2.0/repositories/{segment(ws)}/{segment(slug)}/issues',
             json=payload,
         ).json()
 
@@ -720,7 +711,7 @@ class BitbucketToolSet:
         """
         ws, slug = self._resolve_workspace_repo(workspace, repo_slug)
         raw: Any = self._client.get(
-            f'/2.0/repositories/{ws}/{slug}/pipelines',
+            f'/2.0/repositories/{segment(ws)}/{segment(slug)}/pipelines',
             params={'page': page, 'pagelen': pagelen},
         ).json()
         if not include_metadata or not isinstance(raw, dict):
@@ -763,7 +754,7 @@ class BitbucketToolSet:
         else:
             raise ValueError('provide either branch or commit')
         return self._client.post(
-            f'/2.0/repositories/{ws}/{slug}/pipelines',
+            f'/2.0/repositories/{segment(ws)}/{segment(slug)}/pipelines',
             json={'target': target},
         ).json()
 
@@ -792,7 +783,7 @@ class BitbucketToolSet:
         if q is not None:
             params['q'] = q
         raw: Any = self._client.get(
-            f'/2.0/repositories/{ws}/{slug}/refs/branches',
+            f'/2.0/repositories/{segment(ws)}/{segment(slug)}/refs/branches',
             params=params,
         ).json()
         if not include_metadata or not isinstance(raw, dict):
@@ -827,10 +818,11 @@ class BitbucketToolSet:
         ``{"path", "ref", "status", "body"}`` for predictable downstream
         consumption.
         """
-        if not workspace or not repo_slug or not commit_or_branch or not path:
-            raise ValueError('workspace, repo_slug, commit_or_branch, and path are required')
+        require(
+            workspace=workspace, repo_slug=repo_slug, commit_or_branch=commit_or_branch, path=path
+        )
         response = self._client.get(
-            f'/2.0/repositories/{workspace}/{repo_slug}/src/{commit_or_branch}/{path}',
+            f'/2.0/repositories/{segment(workspace)}/{segment(repo_slug)}/src/{path_segments(commit_or_branch)}/{_repo_path(path)}',
         )
         return {
             'path': path,
@@ -873,3 +865,9 @@ class BitbucketToolSet:
         raise ValueError(
             "provide (workspace, repo_slug, pr_id), ('workspace/repo_slug', pr_id), or a PR dict"
         )
+
+
+def _repo_path(value: str) -> str:
+    """Encode a repository file path; ``''`` (or ``'/'``) is the repository root."""
+    stripped = value.strip('/')
+    return path_segments(stripped) if stripped else ''

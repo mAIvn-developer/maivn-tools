@@ -17,47 +17,11 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._ids import select_id_from_value
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
-
-
-def _select_id_from_value(
-    value: Any,
-    keys: tuple[str, ...],
-) -> str | None:
-    """Walk a dict/list/string structure and return the first matching ID.
-
-    Used by write tools that accept either a raw ID string or the dict
-    returned by a list/get tool. Falsy values (empty strings, zero) are
-    rejected — Tradier order IDs are positive integers.
-    """
-    if isinstance(value, str):
-        text = value.strip()
-        return text or None
-    if isinstance(value, int) and not isinstance(value, bool):
-        if value == 0:
-            return None
-        return str(value)
-    if isinstance(value, dict):
-        value_dict = cast('dict[str, Any]', value)
-        for key in keys:
-            candidate: Any = value_dict.get(key)
-            resolved = _select_id_from_value(candidate, keys)
-            if resolved is not None:
-                return resolved
-        for nested in value_dict.values():
-            if isinstance(nested, dict | list | tuple):
-                resolved = _select_id_from_value(nested, keys)
-                if resolved is not None:
-                    return resolved
-        return None
-    if isinstance(value, list | tuple):
-        value_seq = cast('list[Any] | tuple[Any, ...]', value)
-        for item in value_seq:
-            resolved = _select_id_from_value(item, keys)
-            if resolved is not None:
-                return resolved
-    return None
 
 
 # MARK: ToolSet
@@ -94,8 +58,7 @@ class TradierToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._sandbox = sandbox
         base = 'https://sandbox.tradier.com' if sandbox else 'https://api.tradier.com'
@@ -131,7 +94,7 @@ class TradierToolSet:
         """
         if not account_id:
             raise ValueError('account_id must be a non-empty string')
-        return self._client.get(f'/v1/accounts/{account_id}/balances').json()
+        return self._client.get(f'/v1/accounts/{segment(account_id)}/balances').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_positions(
@@ -152,7 +115,9 @@ class TradierToolSet:
         """
         if not account_id:
             raise ValueError('account_id must be a non-empty string')
-        payload: dict[str, Any] = self._client.get(f'/v1/accounts/{account_id}/positions').json()
+        payload: dict[str, Any] = self._client.get(
+            f'/v1/accounts/{segment(account_id)}/positions'
+        ).json()
         if raw:
             return payload
         positions_node: Any = payload.get('positions')
@@ -214,7 +179,7 @@ class TradierToolSet:
         if not account_id:
             raise ValueError('account_id must be a non-empty string')
         payload: dict[str, Any] = self._client.get(
-            f'/v1/accounts/{account_id}/orders',
+            f'/v1/accounts/{segment(account_id)}/orders',
             params={'includeTags': str(include_provider_tags).lower()},
         ).json()
         if raw:
@@ -266,7 +231,7 @@ class TradierToolSet:
         if not account_id or not order_id:
             raise ValueError('account_id and order_id must be non-empty')
         return self._client.get(
-            f'/v1/accounts/{account_id}/orders/{order_id}',
+            f'/v1/accounts/{segment(account_id)}/orders/{segment(order_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
@@ -304,17 +269,14 @@ class TradierToolSet:
             'type': type,
             'duration': duration,
             'preview': str(preview).lower(),
+            **without_none({'price': price, 'stop': stop}),
         }
-        if price is not None:
-            params['price'] = price
-        if stop is not None:
-            params['stop'] = stop
         # Tradier requires order parameters in an application/x-www-form-urlencoded
         # request body, not on the query string. Encode them to bytes and send via
         # the form body with an explicit Content-Type header.
         body = urllib.parse.urlencode(params, doseq=True).encode('utf-8')
         return self._client.post(
-            f'/v1/accounts/{account_id}/orders',
+            f'/v1/accounts/{segment(account_id)}/orders',
             data=body,
             headers={'Content-Type': 'application/x-www-form-urlencoded'},
         ).json()
@@ -329,11 +291,11 @@ class TradierToolSet:
         """
         if not account_id:
             raise ValueError('account_id must be a non-empty string')
-        order_id = _select_id_from_value(order, ('order_id', 'id'))
+        order_id = select_id_from_value(order, ('order_id', 'id'))
         if not order_id:
             raise ValueError('order must be an order id or order dict with an id')
         return self._client.delete(
-            f'/v1/accounts/{account_id}/orders/{order_id}',
+            f'/v1/accounts/{segment(account_id)}/orders/{segment(order_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

@@ -12,6 +12,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require
 
 # MARK: Constants
 
@@ -166,8 +168,7 @@ class HightouchToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -229,7 +230,7 @@ class HightouchToolSet:
         resolved_id = _coerce_id(source_id, 'source_id', 'id')
         if not resolved_id:
             raise ValueError('source_id is required')
-        result: dict[str, Any] = self._client.get(f'/sources/{resolved_id}').json()
+        result: dict[str, Any] = self._client.get(f'/sources/{segment(resolved_id)}').json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -316,7 +317,7 @@ class HightouchToolSet:
         resolved_id = _coerce_id(model_id, 'model_id', 'id')
         if not resolved_id:
             raise ValueError('model_id is required')
-        result: dict[str, Any] = self._client.get(f'/models/{resolved_id}').json()
+        result: dict[str, Any] = self._client.get(f'/models/{segment(resolved_id)}').json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -365,7 +366,7 @@ class HightouchToolSet:
         resolved_id = _coerce_id(sync_id, 'sync_id', 'id')
         if not resolved_id:
             raise ValueError('sync_id is required')
-        result: dict[str, Any] = self._client.get(f'/syncs/{resolved_id}').json()
+        result: dict[str, Any] = self._client.get(f'/syncs/{segment(resolved_id)}').json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -387,7 +388,7 @@ class HightouchToolSet:
         if not resolved_id:
             raise ValueError('sync_id is required')
         result: dict[str, Any] = self._client.post(
-            f'/syncs/{resolved_id}/trigger',
+            f'/syncs/{segment(resolved_id)}/trigger',
             json={'fullResync': full_resync},
         ).json()
         return result
@@ -416,7 +417,7 @@ class HightouchToolSet:
         if not resolved_id:
             raise ValueError('sync_id is required')
         payload: dict[str, Any] = self._client.get(
-            f'/syncs/{resolved_id}/runs',
+            f'/syncs/{segment(resolved_id)}/runs',
             params={'page': page, 'perPage': per_page},
         ).json()
         if raw:
@@ -453,7 +454,7 @@ class HightouchToolSet:
         if not resolved_sync_id or not resolved_run_id:
             raise ValueError('sync_id and run_id are required')
         payload: dict[str, Any] = self._client.get(
-            f'/syncs/{resolved_sync_id}/runs',
+            f'/syncs/{segment(resolved_sync_id)}/runs',
             params={'runId': resolved_run_id},
         ).json()
         items: list[Any] = payload.get('data') or []

@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_PAGE_POSTS_OUTPUT, LIST_POST_COMMENTS_OUTPUT
+from ...runtime._payloads import require, without_none
 
 # Default Graph API version. v19.0 was sunset on 2026-05-21; this must stay a
 # currently-supported version. v24.0 gives headroom without being bleeding-edge
@@ -66,10 +68,9 @@ class MetaToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
-        self._version = graph_version
+        self._version = segment(graph_version)
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
             auth=ApiKeyAuth(access_token, query_param='access_token'),
@@ -182,7 +183,7 @@ class MetaToolSet:
         if fields is not None:
             params['fields'] = ','.join(fields)
         return self._client.get(
-            self._path(f'/{page_id}'),
+            self._path(f'/{segment(page_id)}'),
             params=params or None,
         ).json()
 
@@ -221,7 +222,7 @@ class MetaToolSet:
         if merged_fields:
             params['fields'] = ','.join(merged_fields)
         payload: dict[str, Any] = self._client.get(
-            self._path(f'/{page_id}/posts'),
+            self._path(f'/{segment(page_id)}/posts'),
             params=params,
         ).json()
         if not include_metadata:
@@ -258,16 +259,15 @@ class MetaToolSet:
             raise ValueError('page_id must be a non-empty string')
         if not message and not link:
             raise ValueError('provide message or link')
-        body: dict[str, Any] = {'published': published}
-        if message is not None:
-            body['message'] = message
-        if link is not None:
-            body['link'] = link
+        body: dict[str, Any] = {
+            'published': published,
+            **without_none({'message': message, 'link': link}),
+        }
         if scheduled_publish_time is not None:
             body['scheduled_publish_time'] = scheduled_publish_time
             body['published'] = False
         return self._client.post(
-            self._path(f'/{page_id}/feed'),
+            self._path(f'/{segment(page_id)}/feed'),
             json=body,
         ).json()
 
@@ -280,7 +280,7 @@ class MetaToolSet:
         and not reversible — confirm with the user.
         """
         post_id = self._select_post_id(post)
-        return self._client.delete(self._path(f'/{post_id}')).json()
+        return self._client.delete(self._path(f'/{segment(post_id)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_POST_COMMENTS_OUTPUT)
@@ -308,7 +308,7 @@ class MetaToolSet:
         if after is not None:
             params['after'] = after
         payload: dict[str, Any] = self._client.get(
-            self._path(f'/{post_id}/comments'),
+            self._path(f'/{segment(post_id)}/comments'),
             params=params,
         ).json()
         if not include_metadata:
@@ -337,7 +337,7 @@ class MetaToolSet:
         if not comment_id or not message:
             raise ValueError('comment_id and message must be non-empty')
         return self._client.post(
-            self._path(f'/{comment_id}/comments'),
+            self._path(f'/{segment(comment_id)}/comments'),
             json={'message': message},
         ).json()
 
@@ -350,7 +350,7 @@ class MetaToolSet:
         """
         if not comment_id:
             raise ValueError('comment_id must be a non-empty string')
-        return self._client.delete(self._path(f'/{comment_id}')).json()
+        return self._client.delete(self._path(f'/{segment(comment_id)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_page_insights(
@@ -369,13 +369,13 @@ class MetaToolSet:
         """
         if not page_id or not metric:
             raise ValueError('page_id and metric must be non-empty')
-        params: dict[str, Any] = {'metric': ','.join(metric), 'period': period}
-        if since is not None:
-            params['since'] = since
-        if until is not None:
-            params['until'] = until
+        params: dict[str, Any] = {
+            'metric': ','.join(metric),
+            'period': period,
+            **without_none({'since': since, 'until': until}),
+        }
         return self._client.get(
-            self._path(f'/{page_id}/insights'),
+            self._path(f'/{segment(page_id)}/insights'),
             params=params,
         ).json()
 
@@ -394,6 +394,6 @@ class MetaToolSet:
         if not post_id or not metric:
             raise ValueError('post_id and metric must be non-empty')
         return self._client.get(
-            self._path(f'/{post_id}/insights'),
+            self._path(f'/{segment(post_id)}/insights'),
             params={'metric': ','.join(metric)},
         ).json()

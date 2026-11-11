@@ -26,17 +26,21 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import secrets
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from ..runtime.http import HttpClient, HttpTransport
+from ..runtime.errors import ProviderError
+from ..runtime.http import HttpClient, HttpResponse, HttpTransport
+from ..runtime.retries import RetryPolicy
 from .oauth import OAuth2Token
+from ..runtime._payloads import require, without_none
 
 
 @dataclass(frozen=True)
@@ -52,7 +56,7 @@ class OAuth2EndpointConfig:
 class PKCEChallenge:
     """A PKCE verifier/challenge pair."""
 
-    verifier: str
+    verifier: str = field(repr=False)
     challenge: str
     method: str = 'S256'
 
@@ -61,7 +65,7 @@ class PKCEChallenge:
 class DeviceCodeGrant:
     """The response from a device-authorization request."""
 
-    device_code: str
+    device_code: str = field(repr=False)
     user_code: str
     verification_uri: str
     verification_uri_complete: str | None
@@ -75,6 +79,18 @@ class OAuth2ProviderError(ValueError):
     def __init__(self, *, code: str | None = None) -> None:
         super().__init__('OAuth token endpoint rejected the grant')
         self.code = code
+
+
+# RFC 6749 section 5.2: a rejected grant answers 400 (or 401 for client
+# authentication) with a JSON body whose ``error`` member is a short code.
+_REJECTION_STATUSES = frozenset({400, 401})
+_ERROR_CODE = re.compile(r'"error"\s*:\s*"([A-Za-z0-9_.-]{1,64})"')
+
+
+def _rejection_code(message: str) -> str | None:
+    """Return only the RFC 6749 ``error`` code from a rejection, never the description."""
+    match = _ERROR_CODE.search(message)
+    return match.group(1) if match else None
 
 
 def generate_pkce_challenge(length: int = 64) -> PKCEChallenge:
@@ -114,8 +130,7 @@ class OAuth2Flow:
         transport: HttpTransport | None = None,
         token_auth_style: str = 'basic',
     ) -> None:
-        if not client_id:
-            raise ValueError('client_id is required')
+        require(client_id=client_id)
         if not endpoints.token_url:
             raise ValueError('OAuth2EndpointConfig.token_url is required')
         if token_auth_style not in {'basic', 'body'}:
@@ -125,6 +140,8 @@ class OAuth2Flow:
         self._endpoints = endpoints
         self._token_auth_style = token_auth_style
         self._http = HttpClient(transport=transport)
+        # A single-use authorization code must never be sent twice.
+        self._http_once = HttpClient(transport=transport, retry=RetryPolicy(max_attempts=1))
 
     @property
     def endpoints(self) -> OAuth2EndpointConfig:
@@ -148,11 +165,8 @@ class OAuth2Flow:
             'response_type': 'code',
             'client_id': self._client_id,
             'redirect_uri': redirect_uri,
+            **without_none({'scope': scope, 'state': state}),
         }
-        if scope is not None:
-            params['scope'] = scope
-        if state is not None:
-            params['state'] = state
         if pkce is not None:
             params['code_challenge'] = pkce.challenge
             params['code_challenge_method'] = pkce.method
@@ -180,7 +194,7 @@ class OAuth2Flow:
         }
         if pkce_verifier is not None:
             body['code_verifier'] = pkce_verifier
-        return self._token_request(body)
+        return self._token_request(body, client=self._http_once)
 
     def refresh(self, refresh_token: str, *, scope: str | None = None) -> OAuth2Token:
         """Refresh an access token using a refresh token."""
@@ -284,13 +298,26 @@ class OAuth2Flow:
                 merged['client_secret'] = self._client_secret
         return headers, urlencode(merged)
 
-    def _token_request(self, body: dict[str, str]) -> OAuth2Token:
+    def _token_request(
+        self, body: dict[str, str], *, client: HttpClient | None = None
+    ) -> OAuth2Token:
         headers, form = self._build_request(body)
-        response = self._http.post(
-            self._endpoints.token_url,
-            data=form.encode('utf-8'),
-            headers=headers,
-        )
+        response: HttpResponse | None = None
+        rejection_code: str | None = None
+        try:
+            response = (client or self._http).post(
+                self._endpoints.token_url,
+                data=form.encode('utf-8'),
+                headers=headers,
+            )
+        except ProviderError as error:
+            if error.status not in _REJECTION_STATUSES:
+                raise
+            rejection_code = _rejection_code(str(error))
+        if response is None:
+            # Raised outside the handler: the provider's error (whose message
+            # carries the response body) must not survive as __context__.
+            raise OAuth2ProviderError(code=rejection_code)
         raw: object = response.json()
         if not isinstance(raw, dict):
             raise OAuth2ProviderError
@@ -355,16 +382,16 @@ class TokenCache:
     def __call__(self) -> OAuth2Token:
         with self._lock:
             token = self._token
-            if token is not None and not _is_expired(token, self._leeway):
+            if token is not None and not _is_expired(token, self._leeway, now=self._clock()):
                 return token
             self._token = self._refresh()
             return self._token
 
 
-def _is_expired(token: OAuth2Token, leeway: timedelta) -> bool:
+def _is_expired(token: OAuth2Token, leeway: timedelta, *, now: float) -> bool:
     if token.expires_at is None:
         return False
-    return datetime.now(tz=timezone.utc) >= token.expires_at - leeway
+    return datetime.fromtimestamp(now, tz=timezone.utc) >= token.expires_at - leeway
 
 
 __all__: list[str] = [

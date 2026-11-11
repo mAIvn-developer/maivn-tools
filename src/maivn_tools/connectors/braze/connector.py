@@ -13,6 +13,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
 
@@ -72,8 +73,7 @@ class BrazeToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not rest_endpoint or not api_key:
-            raise ValueError('rest_endpoint and api_key are required')
+        require(rest_endpoint=rest_endpoint, api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=rest_endpoint.rstrip('/'),
@@ -106,13 +106,9 @@ class BrazeToolSet:
         """
         if not attributes and not events and not purchases:
             raise ValueError('Provide attributes, events, or purchases')
-        body: dict[str, Any] = {}
-        if attributes is not None:
-            body['attributes'] = attributes
-        if events is not None:
-            body['events'] = events
-        if purchases is not None:
-            body['purchases'] = purchases
+        body: dict[str, Any] = without_none(
+            {'attributes': attributes, 'events': events, 'purchases': purchases}
+        )
         return self._client.post('/users/track', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -137,13 +133,13 @@ class BrazeToolSet:
             raise ValueError('external_ids or email_address is required')
         if external_ids and email_address:
             raise ValueError('Provide only one identifier type: external_ids or email_address')
-        body: dict[str, Any] = {}
-        if external_ids is not None:
-            body['external_ids'] = external_ids
-        if email_address is not None:
-            body['email_address'] = email_address
-        if fields_to_export is not None:
-            body['fields_to_export'] = fields_to_export
+        body: dict[str, Any] = without_none(
+            {
+                'external_ids': external_ids,
+                'email_address': email_address,
+                'fields_to_export': fields_to_export,
+            }
+        )
         return self._client.post('/users/export/ids', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -164,11 +160,7 @@ class BrazeToolSet:
             raise ValueError('external_ids or braze_ids is required')
         if external_ids and braze_ids:
             raise ValueError('Provide only one identifier type: external_ids or braze_ids')
-        body: dict[str, Any] = {}
-        if external_ids is not None:
-            body['external_ids'] = external_ids
-        if braze_ids is not None:
-            body['braze_ids'] = braze_ids
+        body: dict[str, Any] = without_none({'external_ids': external_ids, 'braze_ids': braze_ids})
         return self._client.post('/users/delete', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -192,17 +184,15 @@ class BrazeToolSet:
             raise ValueError('external_user_ids or segment_id is required')
         if not messages and not campaign_id:
             raise ValueError('messages or campaign_id is required')
-        body: dict[str, Any] = {}
-        if external_user_ids is not None:
-            body['external_user_ids'] = external_user_ids
-        if segment_id is not None:
-            body['segment_id'] = segment_id
-        if messages is not None:
-            body['messages'] = messages
-        if campaign_id is not None:
-            body['campaign_id'] = campaign_id
-        if send_id is not None:
-            body['send_id'] = send_id
+        body: dict[str, Any] = without_none(
+            {
+                'external_user_ids': external_user_ids,
+                'segment_id': segment_id,
+                'messages': messages,
+                'campaign_id': campaign_id,
+                'send_id': send_id,
+            }
+        )
         return self._client.post('/messages/send', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -229,11 +219,8 @@ class BrazeToolSet:
         body: dict[str, Any] = {
             'campaign_id': resolved_id,
             'broadcast': broadcast,
+            **without_none({'recipients': recipients, 'trigger_properties': trigger_properties}),
         }
-        if recipients is not None:
-            body['recipients'] = recipients
-        if trigger_properties is not None:
-            body['trigger_properties'] = trigger_properties
         return self._client.post('/campaigns/trigger/send', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -258,11 +245,10 @@ class BrazeToolSet:
         body: dict[str, Any] = {
             'canvas_id': resolved_id,
             'broadcast': broadcast,
+            **without_none(
+                {'recipients': recipients, 'canvas_entry_properties': canvas_entry_properties}
+            ),
         }
-        if recipients is not None:
-            body['recipients'] = recipients
-        if canvas_entry_properties is not None:
-            body['canvas_entry_properties'] = canvas_entry_properties
         return self._client.post('/canvas/trigger/send', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -377,20 +363,14 @@ class BrazeToolSet:
         ``"unsubscribed"``. At least one of ``external_ids``, ``email``,
         or ``phone`` should be provided.
         """
-        if not subscription_group_id or not subscription_state:
-            raise ValueError('subscription_group_id and subscription_state are required')
+        require(subscription_group_id=subscription_group_id, subscription_state=subscription_state)
         if subscription_state not in {'subscribed', 'unsubscribed'}:
             raise ValueError('subscription_state must be subscribed or unsubscribed')
         body: dict[str, Any] = {
             'subscription_group_id': subscription_group_id,
             'subscription_state': subscription_state,
+            **without_none({'external_id': external_ids, 'email': email, 'phone': phone}),
         }
-        if external_ids is not None:
-            body['external_id'] = external_ids
-        if email is not None:
-            body['email'] = email
-        if phone is not None:
-            body['phone'] = phone
         return self._client.post('/subscription/status/set', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -405,8 +385,7 @@ class BrazeToolSet:
         Returns an export-job descriptor. Long-running segment exports
         return an ``object_prefix`` to poll separately.
         """
-        if not segment_id or not fields_to_export:
-            raise ValueError('segment_id and fields_to_export are required')
+        require(segment_id=segment_id, fields_to_export=fields_to_export)
         return self._client.post(
             '/users/export/segment',
             json={

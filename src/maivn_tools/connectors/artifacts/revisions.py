@@ -11,7 +11,7 @@ from typing import Literal, cast
 
 from maivn_contracts.artifacts import GeneratedFile, OrdinaryArtifactRef, PrivateArtifactRef
 
-from .workspace import process_lock_for
+from .workspace import record_manifest_write, process_lock_for
 
 _TOKEN = re.compile(r'[0-9a-f]{64}')
 _MAX_SOURCE_BYTES = 52_428_800
@@ -22,10 +22,18 @@ def _encoded(value: object) -> bytes:
 
 
 def _write(path: Path, value: object) -> None:
+    # Current manifests and their source/receipt writers share exact owner locks.
+    workspace_dir = path.parent.parent if path.parent.name == 'sources' else path.parent
+    with process_lock_for(workspace_dir):
+        _write_locked(path, value)
+
+
+def _write_locked(path: Path, value: object) -> None:
     temporary = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.tmp')
     try:
         temporary.write_bytes(_encoded(value))
         temporary.replace(path)
+        record_manifest_write(path)
     finally:
         temporary.unlink(missing_ok=True)
 

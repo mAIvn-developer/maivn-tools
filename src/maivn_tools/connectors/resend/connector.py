@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_CONTACTS_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='resend')
@@ -40,8 +42,7 @@ class ResendToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -101,23 +102,23 @@ class ResendToolSet:
             raise ValueError('from_address and subject must be non-empty')
         if html is None and text is None:
             raise ValueError('at least one of html or text must be provided')
-        body: dict[str, Any] = {'from': from_address, 'to': to, 'subject': subject}
-        if html is not None:
-            body['html'] = html
-        if text is not None:
-            body['text'] = text
-        if cc is not None:
-            body['cc'] = cc
-        if bcc is not None:
-            body['bcc'] = bcc
-        if reply_to is not None:
-            body['reply_to'] = reply_to
-        if attachments is not None:
-            body['attachments'] = attachments
-        if tags is not None:
-            body['tags'] = tags
-        if scheduled_at is not None:
-            body['scheduled_at'] = scheduled_at
+        body: dict[str, Any] = {
+            'from': from_address,
+            'to': to,
+            'subject': subject,
+            **without_none(
+                {
+                    'html': html,
+                    'text': text,
+                    'cc': cc,
+                    'bcc': bcc,
+                    'reply_to': reply_to,
+                    'attachments': attachments,
+                    'tags': tags,
+                    'scheduled_at': scheduled_at,
+                }
+            ),
+        }
         return self._client.post('/emails', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
@@ -141,7 +142,7 @@ class ResendToolSet:
         """
         if not email_id:
             raise ValueError('email_id must be a non-empty string')
-        return self._client.get(f'/emails/{email_id}').json()
+        return self._client.get(f'/emails/{segment(email_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def cancel_email(self, email_id: str) -> dict[str, Any]:
@@ -152,7 +153,7 @@ class ResendToolSet:
         """
         if not email_id:
             raise ValueError('email_id must be a non-empty string')
-        return self._client.post(f'/emails/{email_id}/cancel').json()
+        return self._client.post(f'/emails/{segment(email_id)}/cancel').json()
 
     # MARK: - Domains
 
@@ -184,14 +185,14 @@ class ResendToolSet:
         """Trigger DNS-record verification for a pending domain."""
         if not domain_id:
             raise ValueError('domain_id must be a non-empty string')
-        return self._client.post(f'/domains/{domain_id}/verify').json()
+        return self._client.post(f'/domains/{segment(domain_id)}/verify').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_domain(self, domain_id: str) -> dict[str, Any]:
         """Permanently delete a domain. Destructive — confirm with the user first."""
         if not domain_id:
             raise ValueError('domain_id must be a non-empty string')
-        return self._client.delete(f'/domains/{domain_id}').json()
+        return self._client.delete(f'/domains/{segment(domain_id)}').json()
 
     # MARK: - Audiences & contacts
 
@@ -238,15 +239,14 @@ class ResendToolSet:
         """
         if not audience_id or not email:
             raise ValueError('audience_id and email must be non-empty')
-        body: dict[str, Any] = {'email': email}
-        if first_name is not None:
-            body['first_name'] = first_name
-        if last_name is not None:
-            body['last_name'] = last_name
-        if unsubscribed is not None:
-            body['unsubscribed'] = unsubscribed
+        body: dict[str, Any] = {
+            'email': email,
+            **without_none(
+                {'first_name': first_name, 'last_name': last_name, 'unsubscribed': unsubscribed}
+            ),
+        }
         return self._client.post(
-            f'/audiences/{audience_id}/contacts',
+            f'/audiences/{segment(audience_id)}/contacts',
             json=body,
         ).json()
 
@@ -267,7 +267,9 @@ class ResendToolSet:
         """
         if not audience_id:
             raise ValueError('audience_id must be a non-empty string')
-        payload: dict[str, Any] = self._client.get(f'/audiences/{audience_id}/contacts').json()
+        payload: dict[str, Any] = self._client.get(
+            f'/audiences/{segment(audience_id)}/contacts'
+        ).json()
         if include_raw:
             return payload
         contacts: list[Any] = payload.get('data') or []
@@ -288,7 +290,7 @@ class ResendToolSet:
         if not audience_id or not contact_id:
             raise ValueError('audience_id and contact_id must be non-empty')
         return self._client.delete(
-            f'/audiences/{audience_id}/contacts/{contact_id}',
+            f'/audiences/{segment(audience_id)}/contacts/{segment(contact_id)}',
         ).json()
 
     # MARK: - Broadcasts
@@ -320,13 +322,8 @@ class ResendToolSet:
             'segment_id': audience_id,
             'from': from_address,
             'subject': subject,
+            **without_none({'html': html, 'text': text, 'name': name}),
         }
-        if html is not None:
-            body['html'] = html
-        if text is not None:
-            body['text'] = text
-        if name is not None:
-            body['name'] = name
         return self._client.post('/broadcasts', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -346,7 +343,7 @@ class ResendToolSet:
         """
         if not broadcast_id:
             raise ValueError('broadcast_id must be a non-empty string')
-        return self._client.post(f'/broadcasts/{broadcast_id}/send').json()
+        return self._client.post(f'/broadcasts/{segment(broadcast_id)}/send').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_api_keys(self) -> dict[str, Any]:

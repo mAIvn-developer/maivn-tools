@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require
 
 # MARK: Constants
 
@@ -87,8 +89,7 @@ class NewRelicToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         if region not in {'US', 'EU'}:
             raise ValueError('region must be US or EU')
         self.connection = connection
@@ -147,8 +148,7 @@ class NewRelicToolSet:
         Useful when there is no purpose-built REST endpoint for the
         operation you need.
         """
-        if not query:
-            raise ValueError('query is required')
+        require(query=query)
         body: dict[str, Any] = {'query': query}
         if variables is not None:
             body['variables'] = variables
@@ -168,8 +168,7 @@ class NewRelicToolSet:
         throughput). Returns the parsed GraphQL response; the actual rows
         are at ``data.actor.account.nrql.results``.
         """
-        if not nrql:
-            raise ValueError('nrql is required')
+        require(nrql=nrql)
         account = account_id or self._account_id
         if not account:
             raise ValueError('account_id is required')
@@ -269,8 +268,7 @@ class NewRelicToolSet:
         one of ``PER_POLICY``, ``PER_CONDITION``,
         ``PER_CONDITION_AND_TARGET``.
         """
-        if not name:
-            raise ValueError('name is required')
+        require(name=name)
         if incident_preference not in {
             'PER_POLICY',
             'PER_CONDITION',
@@ -296,7 +294,9 @@ class NewRelicToolSet:
         an int or a policy dict from ``list_alert_policies(include_ids=True)``.
         """
         pid = _coerce_policy_id(policy_id)
-        result: dict[str, Any] = self._client.delete(f'/v2/alerts_policies/{pid}.json').json()
+        result: dict[str, Any] = self._client.delete(
+            f'/v2/alerts_policies/{segment(pid)}.json'
+        ).json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

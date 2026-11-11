@@ -14,7 +14,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_SUBREDDIT_POSTS_OUTPUT, SEARCH_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='reddit')
@@ -65,10 +67,8 @@ class RedditToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
-        if not user_agent:
-            raise ValueError('user_agent is required')
+        require(access_token=access_token)
+        require(user_agent=user_agent)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -188,7 +188,7 @@ class RedditToolSet:
         """
         if not subreddit:
             raise ValueError('subreddit must be a non-empty string')
-        return self._client.get(f'/r/{subreddit}/about').json()
+        return self._client.get(f'/r/{segment(subreddit)}/about').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_SUBREDDIT_POSTS_OUTPUT)
@@ -218,12 +218,10 @@ class RedditToolSet:
             raise ValueError('subreddit must be a non-empty string')
         if sort not in {'hot', 'new', 'top', 'rising', 'controversial'}:
             raise ValueError('sort must be hot/new/top/rising/controversial')
-        params: dict[str, Any] = {'limit': limit}
-        if after is not None:
-            params['after'] = after
-        if time is not None:
-            params['t'] = time
-        payload: dict[str, Any] = self._client.get(f'/r/{subreddit}/{sort}', params=params).json()
+        params: dict[str, Any] = {'limit': limit, **without_none({'after': after, 't': time})}
+        payload: dict[str, Any] = self._client.get(
+            f'/r/{segment(subreddit)}/{segment(sort)}', params=params
+        ).json()
         if not include_metadata:
             return payload
         data_obj = payload.get('data')
@@ -268,7 +266,7 @@ class RedditToolSet:
         params: dict[str, Any] = {'q': query, 'sort': sort, 'limit': limit}
         if after is not None:
             params['after'] = after
-        path = f'/r/{subreddit}/search' if subreddit else '/search'
+        path = f'/r/{segment(subreddit)}/search' if subreddit else '/search'
         if subreddit:
             params['restrict_sr'] = 'true'
         payload: dict[str, Any] = self._client.get(path, params=params).json()
@@ -296,9 +294,8 @@ class RedditToolSet:
         Returns the raw Reddit response: a 2-element array of listings —
         the first is the post, the second is the top-level comment tree.
         """
-        if not subreddit or not post_id:
-            raise ValueError('subreddit and post_id are required')
-        return self._client.get(f'/r/{subreddit}/comments/{post_id}').json()
+        require(subreddit=subreddit, post_id=post_id)
+        return self._client.get(f'/r/{segment(subreddit)}/comments/{segment(post_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def submit_post(
@@ -315,8 +312,7 @@ class RedditToolSet:
         Returns the Reddit ``api/submit`` response. ``kind="self"``
         requires ``text``; ``kind="link"`` requires ``url``.
         """
-        if not subreddit or not title:
-            raise ValueError('subreddit and title are required')
+        require(subreddit=subreddit, title=title)
         if kind not in {'self', 'link'}:
             raise ValueError('kind must be self or link')
         if kind == 'self' and not text:
@@ -328,11 +324,8 @@ class RedditToolSet:
             'title': title,
             'kind': kind,
             'api_type': 'json',
+            **without_none({'text': text, 'url': url}),
         }
-        if text is not None:
-            data['text'] = text
-        if url is not None:
-            data['url'] = url
         return self._post_form('/api/submit', data)
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -348,8 +341,7 @@ class RedditToolSet:
         ``list_subreddit_posts`` / ``search`` (looks up ``thing_id`` /
         ``name`` / ``data.name``).
         """
-        if not text:
-            raise ValueError('text is required')
+        require(text=text)
         parent_id = self._select_thing_id(parent)
         return self._post_form(
             '/api/comment',
@@ -406,8 +398,7 @@ class RedditToolSet:
 
         Pass ``unsubscribe=True`` to unsubscribe instead.
         """
-        if not subreddit:
-            raise ValueError('subreddit is required')
+        require(subreddit=subreddit)
         return self._post_form(
             '/api/subscribe',
             {

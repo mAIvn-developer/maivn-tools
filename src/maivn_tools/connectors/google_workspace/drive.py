@@ -13,8 +13,10 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from ._shared import TokenSource, make_bearer_auth
 from .output_schemas import SEARCH_FILES_OUTPUT
+from ...runtime._payloads import without_none
 
 DRIVE_API_URL = 'https://www.googleapis.com/drive/v3'
 _DEFAULT_LIST_FIELDS = 'files(id,name,mimeType,modifiedTime,size,owners,parents),nextPageToken'
@@ -180,10 +182,7 @@ class GoogleDriveToolSet:
         }
         if query:
             params['q'] = query
-        if order_by is not None:
-            params['orderBy'] = order_by
-        if page_token is not None:
-            params['pageToken'] = page_token
+        params.update(without_none({'orderBy': order_by, 'pageToken': page_token}))
         payload: dict[str, Any] = self._client.get('/files', params=params).json()
         if not include_metadata:
             return payload
@@ -215,7 +214,7 @@ class GoogleDriveToolSet:
         """
         file_id = _extract_file_id(file_id)
         return self._client.get(
-            f'/files/{file_id}',
+            f'/files/{segment(file_id)}',
             params={'fields': fields, 'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
         ).json()
 
@@ -231,7 +230,7 @@ class GoogleDriveToolSet:
         """
         file_id = _extract_file_id(file_id)
         response = self._client.get(
-            f'/files/{file_id}',
+            f'/files/{segment(file_id)}',
             params={'alt': 'media', 'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
         )
         return {
@@ -254,7 +253,7 @@ class GoogleDriveToolSet:
         if not mime_type:
             raise ValueError('mime_type must be a non-empty string')
         response = self._client.get(
-            f'/files/{file_id}/export',
+            f'/files/{segment(file_id)}/export',
             params={'mimeType': mime_type, 'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
         )
         return {
@@ -301,7 +300,7 @@ class GoogleDriveToolSet:
         """
         file_id = _extract_file_id(file_id)
         response = self._client.delete(
-            f'/files/{file_id}',
+            f'/files/{segment(file_id)}',
             params={'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
         )
         return {'deleted': True, 'status': response.status}
@@ -315,7 +314,7 @@ class GoogleDriveToolSet:
         """
         file_id = _extract_file_id(file_id)
         return self._client.patch(
-            f'/files/{file_id}',
+            f'/files/{segment(file_id)}',
             params={'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
             json={'trashed': True},
         ).json()
@@ -328,7 +327,7 @@ class GoogleDriveToolSet:
         """
         file_id = _extract_file_id(file_id)
         return self._client.patch(
-            f'/files/{file_id}',
+            f'/files/{segment(file_id)}',
             params={'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
             json={'trashed': False},
         ).json()
@@ -343,7 +342,7 @@ class GoogleDriveToolSet:
         if not new_name:
             raise ValueError('new_name must be non-empty')
         return self._client.patch(
-            f'/files/{file_id}',
+            f'/files/{segment(file_id)}',
             params={'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
             json={'name': new_name},
         ).json()
@@ -364,7 +363,7 @@ class GoogleDriveToolSet:
         if not patch:
             raise ValueError('patch must contain at least one field')
         return self._client.patch(
-            f'/files/{file_id}',
+            f'/files/{segment(file_id)}',
             params={'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
             json=patch,
         ).json()
@@ -389,7 +388,7 @@ class GoogleDriveToolSet:
         if parent_id is not None:
             payload['parents'] = [parent_id]
         return self._client.post(
-            f'/files/{file_id}/copy',
+            f'/files/{segment(file_id)}/copy',
             params={'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
             json=payload,
         ).json()
@@ -419,7 +418,7 @@ class GoogleDriveToolSet:
         if remove_parent_id is not None:
             params['removeParents'] = remove_parent_id
         return self._client.patch(
-            f'/files/{file_id}',
+            f'/files/{segment(file_id)}',
             params=params,
             json={},
         ).json()
@@ -483,7 +482,7 @@ class GoogleDriveToolSet:
         params: dict[str, Any] = {'pageSize': page_size}
         if page_token is not None:
             params['pageToken'] = page_token
-        return self._client.get(f'/files/{file_id}/revisions', params=params).json()
+        return self._client.get(f'/files/{segment(file_id)}/revisions', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_revision(self, file_id: Any, revision_id: str) -> dict[str, Any]:
@@ -494,7 +493,9 @@ class GoogleDriveToolSet:
         file_id = _extract_file_id(file_id)
         if not revision_id:
             raise ValueError('revision_id must be non-empty')
-        return self._client.get(f'/files/{file_id}/revisions/{revision_id}').json()
+        return self._client.get(
+            f'/files/{segment(file_id)}/revisions/{segment(revision_id)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_revision(self, file_id: Any, revision_id: str) -> dict[str, Any]:
@@ -505,7 +506,7 @@ class GoogleDriveToolSet:
         file_id = _extract_file_id(file_id)
         if not revision_id:
             raise ValueError('revision_id must be non-empty')
-        self._client.delete(f'/files/{file_id}/revisions/{revision_id}')
+        self._client.delete(f'/files/{segment(file_id)}/revisions/{segment(revision_id)}')
         return {'file_id': file_id, 'revision_id': revision_id, 'deleted': True}
 
     # MARK: - Permissions
@@ -519,7 +520,7 @@ class GoogleDriveToolSet:
         """
         file_id = _extract_file_id(file_id)
         return self._client.get(
-            f'/files/{file_id}/permissions',
+            f'/files/{segment(file_id)}/permissions',
             params={'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
         ).json()
 
@@ -548,13 +549,13 @@ class GoogleDriveToolSet:
             raise ValueError(
                 'role must be one of: owner, organizer, fileOrganizer, writer, commenter, reader'
             )
-        payload: dict[str, Any] = {'type': permission_type, 'role': role}
-        if email_address is not None:
-            payload['emailAddress'] = email_address
-        if domain is not None:
-            payload['domain'] = domain
+        payload: dict[str, Any] = {
+            'type': permission_type,
+            'role': role,
+            **without_none({'emailAddress': email_address, 'domain': domain}),
+        }
         return self._client.post(
-            f'/files/{file_id}/permissions',
+            f'/files/{segment(file_id)}/permissions',
             params={
                 'sendNotificationEmail': str(send_notification_email).lower(),
                 'supportsAllDrives': _SUPPORTS_ALL_DRIVES,
@@ -576,7 +577,7 @@ class GoogleDriveToolSet:
         if not patch:
             raise ValueError('patch must contain at least one field')
         return self._client.patch(
-            f'/files/{file_id}/permissions/{permission_id}',
+            f'/files/{segment(file_id)}/permissions/{segment(permission_id)}',
             params={'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
             json=patch,
         ).json()
@@ -591,7 +592,7 @@ class GoogleDriveToolSet:
         if not permission_id:
             raise ValueError('permission_id must be non-empty')
         self._client.delete(
-            f'/files/{file_id}/permissions/{permission_id}',
+            f'/files/{segment(file_id)}/permissions/{segment(permission_id)}',
             params={'supportsAllDrives': _SUPPORTS_ALL_DRIVES},
         )
         return {'file_id': file_id, 'permission_id': permission_id, 'deleted': True}

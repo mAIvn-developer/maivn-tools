@@ -12,7 +12,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_CONTRACTS_OUTPUT, LIST_PEOPLE_OUTPUT
+from ...runtime._payloads import require
 
 
 @toolset(prefix='deel')
@@ -44,8 +46,7 @@ class DeelToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_token:
-            raise ValueError('api_token is required')
+        require(api_token=api_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -170,9 +171,8 @@ class DeelToolSet:
         ``list_people(include_ids=True)``. The ID is an internal handle
         and should not appear in final answers.
         """
-        if not person_id:
-            raise ValueError('person_id is required')
-        return self._client.get(f'/rest/v2/people/{person_id}').json()
+        require(person_id=person_id)
+        return self._client.get(f'/rest/v2/people/{segment(person_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_CONTRACTS_OUTPUT)
@@ -222,9 +222,8 @@ class DeelToolSet:
         ``contract_id`` is the raw Deel contract ID. The ID is an
         internal handle and should not appear in final answers.
         """
-        if not contract_id:
-            raise ValueError('contract_id is required')
-        return self._client.get(f'/rest/v2/contracts/{contract_id}').json()
+        require(contract_id=contract_id)
+        return self._client.get(f'/rest/v2/contracts/{segment(contract_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_invoice_adjustment(
@@ -241,8 +240,12 @@ class DeelToolSet:
         Use to add a one-off bonus/deduction/expense. ``date_submission``
         is ``YYYY-MM-DD``. Confirm with the user before calling.
         """
-        if not contract_id or not amount or not date_submission or not description:
-            raise ValueError('contract_id, amount, date_submission, and description are required')
+        require(
+            contract_id=contract_id,
+            amount=amount,
+            date_submission=date_submission,
+            description=description,
+        )
         return self._client.post(
             '/rest/v2/invoice-adjustments',
             json={
@@ -287,11 +290,10 @@ class DeelToolSet:
         worker's ``hris_profile_id``. Returns the raw Deel time-off list
         payload.
         """
-        if not hris_profile_id:
-            raise ValueError('hris_profile_id is required')
+        require(hris_profile_id=hris_profile_id)
         params: dict[str, Any] = {'limit': limit, 'offset': offset}
         return self._client.get(
-            f'/rest/v2/time_offs/profile/{hris_profile_id}',
+            f'/rest/v2/time_offs/profile/{segment(hris_profile_id)}',
             params=params,
         ).json()
 
@@ -309,8 +311,7 @@ class DeelToolSet:
         Set ``approve=True`` to approve (status ``APPROVED``) or
         ``approve=False`` to reject (status ``REJECTED``).
         """
-        if not time_off_id:
-            raise ValueError('time_off_id is required')
+        require(time_off_id=time_off_id)
         status = 'APPROVED' if approve else 'REJECTED'
         return self._client.post(
             '/rest/v2/time_offs/review',
@@ -332,10 +333,9 @@ class DeelToolSet:
         Pass the ``legal_entity_id`` (see :meth:`list_legal_entities`).
         Returns the raw Deel payroll-event list payload.
         """
-        if not legal_entity_id:
-            raise ValueError('legal_entity_id is required')
+        require(legal_entity_id=legal_entity_id)
         return self._client.get(
-            f'/rest/v2/gp/legal-entities/{legal_entity_id}/reports',
+            f'/rest/v2/gp/legal-entities/{segment(legal_entity_id)}/reports',
             params={'limit': limit, 'offset': offset},
         ).json()
 

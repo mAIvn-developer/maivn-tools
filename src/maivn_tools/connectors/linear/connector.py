@@ -15,6 +15,7 @@ from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
 from .output_schemas import LIST_ISSUES_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 class _LinearApiKeyAuth(AuthStrategy):
@@ -178,8 +179,7 @@ class LinearToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         auth: AuthStrategy = BearerTokenAuth(api_key) if use_bearer else _LinearApiKeyAuth(api_key)
         self._client = HttpClient(
@@ -333,19 +333,20 @@ class LinearToolSet:
         """
         if not team_id or not title:
             raise ValueError('team_id and title must be non-empty')
-        input_: dict[str, Any] = {'teamId': team_id, 'title': title}
-        if description is not None:
-            input_['description'] = description
-        if assignee_id is not None:
-            input_['assigneeId'] = assignee_id
-        if priority is not None:
-            input_['priority'] = priority
-        if label_ids is not None:
-            input_['labelIds'] = label_ids
-        if state_id is not None:
-            input_['stateId'] = state_id
-        if project_id is not None:
-            input_['projectId'] = project_id
+        input_: dict[str, Any] = {
+            'teamId': team_id,
+            'title': title,
+            **without_none(
+                {
+                    'description': description,
+                    'assigneeId': assignee_id,
+                    'priority': priority,
+                    'labelIds': label_ids,
+                    'stateId': state_id,
+                    'projectId': project_id,
+                }
+            ),
+        }
         return self._execute(_ISSUE_CREATE_MUTATION, {'input': input_})
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -407,9 +408,17 @@ class LinearToolSet:
         *,
         variables: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Run an arbitrary GraphQL query or mutation. Use sparingly."""
+        """Run an arbitrary read-only GraphQL query. Use sparingly.
+
+        Mutation and subscription operations are refused: use the dedicated
+        write tools, which carry the WRITE and DELETE permissions.
+        """
         if not query:
             raise ValueError('query must be a non-empty string')
+        if _writes(query):
+            raise ValueError(
+                'graphql is read-only: mutation and subscription operations are refused'
+            )
         return self._execute(query, variables)
 
     # MARK: - Internal
@@ -473,3 +482,47 @@ class LinearToolSet:
                 except ValueError:
                     continue
         raise ValueError(f'could not extract Linear issue id from: {candidate!r}')
+
+
+def _writes(document: str) -> bool:
+    """Return True when a GraphQL document defines a mutation or subscription operation.
+
+    Operation keywords are read only at the document's top level, outside
+    strings, block strings and comments, so field names and arguments inside a
+    selection never count. A comment ends at a carriage return or a line feed,
+    as in the GraphQL grammar. A document whose nesting does not balance is
+    treated as writing: it is refused rather than guessed at.
+    """
+    depth = 0
+    index = 0
+    word: list[str] = []
+    while index < len(document):
+        character = document[index]
+        if document.startswith('"""', index):
+            end = document.find('"""', index + 3)
+            index = len(document) if end == -1 else end + 3
+            continue
+        if character == '"':
+            index += 1
+            while index < len(document) and document[index] != '"':
+                index += 2 if document[index] == '\\' else 1
+            index += 1
+            continue
+        if character == '#':
+            while index < len(document) and document[index] not in '\r\n':
+                index += 1
+            continue
+        if character.isalnum() or character == '_':
+            word.append(character)
+        else:
+            if depth == 0 and ''.join(word).lower() in {'mutation', 'subscription'}:
+                return True
+            word.clear()
+            if character in '{(':
+                depth += 1
+            elif character in '})':
+                depth -= 1
+                if depth < 0:
+                    return True
+        index += 1
+    return depth != 0 or ''.join(word).lower() in {'mutation', 'subscription'}

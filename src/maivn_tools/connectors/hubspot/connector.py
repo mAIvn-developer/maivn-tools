@@ -19,6 +19,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import without_none
 
 HUBSPOT_API_URL = 'https://api.hubapi.com'
 
@@ -123,7 +125,7 @@ class HubSpotToolSet:
             params['after'] = after
         if properties is not None:
             params['properties'] = ','.join(properties)
-        payload = self._client.get(f'/crm/v3/objects/{object_type}', params=params).json()
+        payload = self._client.get(f'/crm/v3/objects/{segment(object_type)}', params=params).json()
         if not include_metadata:
             return payload
         return self._summarize_objects(
@@ -151,7 +153,9 @@ class HubSpotToolSet:
         params: dict[str, Any] | None = None
         if properties is not None:
             params = {'properties': ','.join(properties)}
-        return self._client.get(f'/crm/v3/objects/{object_type}/{resolved}', params=params).json()
+        return self._client.get(
+            f'/crm/v3/objects/{segment(object_type)}/{segment(resolved)}', params=params
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def search_objects(
@@ -179,19 +183,20 @@ class HubSpotToolSet:
         _check_object_type(object_type)
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        payload_in: dict[str, Any] = {'limit': limit}
-        if filter_groups is not None:
-            payload_in['filterGroups'] = filter_groups
-        if query is not None:
-            payload_in['query'] = query
-        if sorts is not None:
-            payload_in['sorts'] = sorts
-        if after is not None:
-            payload_in['after'] = after
-        if properties is not None:
-            payload_in['properties'] = properties
+        payload_in: dict[str, Any] = {
+            'limit': limit,
+            **without_none(
+                {
+                    'filterGroups': filter_groups,
+                    'query': query,
+                    'sorts': sorts,
+                    'after': after,
+                    'properties': properties,
+                }
+            ),
+        }
         response = self._client.post(
-            f'/crm/v3/objects/{object_type}/search',
+            f'/crm/v3/objects/{segment(object_type)}/search',
             json=payload_in,
         ).json()
         if not include_metadata:
@@ -217,7 +222,7 @@ class HubSpotToolSet:
         if not properties:
             raise ValueError('properties must be a non-empty dict')
         return self._client.post(
-            f'/crm/v3/objects/{object_type}',
+            f'/crm/v3/objects/{segment(object_type)}',
             json={'properties': properties},
         ).json()
 
@@ -238,7 +243,7 @@ class HubSpotToolSet:
         if not properties:
             raise ValueError('properties must be a non-empty dict')
         return self._client.patch(
-            f'/crm/v3/objects/{object_type}/{resolved}',
+            f'/crm/v3/objects/{segment(object_type)}/{segment(resolved)}',
             json={'properties': properties},
         ).json()
 
@@ -252,7 +257,9 @@ class HubSpotToolSet:
         """
         _check_object_type(object_type)
         resolved = self._extract_object_id(object_id)
-        response = self._client.delete(f'/crm/v3/objects/{object_type}/{resolved}')
+        response = self._client.delete(
+            f'/crm/v3/objects/{segment(object_type)}/{segment(resolved)}'
+        )
         return {'archived': True, 'id': resolved, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -296,7 +303,7 @@ class HubSpotToolSet:
         if after is not None:
             params['after'] = after
         return self._client.get(
-            f'/crm/v3/objects/{engagement_type}',
+            f'/crm/v3/objects/{segment(engagement_type)}',
             params=params,
         ).json()
 
@@ -325,11 +332,8 @@ class HubSpotToolSet:
             'hs_task_priority': priority,
             'hs_task_status': status,
             'hs_timestamp': _utc_now_ms(),
+            **without_none({'hs_task_body': body, 'hs_task_completion_date': due_timestamp_ms}),
         }
-        if body is not None:
-            properties['hs_task_body'] = body
-        if due_timestamp_ms is not None:
-            properties['hs_task_completion_date'] = due_timestamp_ms
         payload: dict[str, Any] = {'properties': properties}
         if associations is not None:
             payload['associations'] = associations
@@ -367,7 +371,7 @@ class HubSpotToolSet:
     def list_pipelines(self, object_type: str) -> dict[str, Any]:
         """List pipelines defined for ``object_type`` (e.g. ``deals``, ``tickets``)."""
         _check_object_type(object_type)
-        return self._client.get(f'/crm/v3/pipelines/{object_type}').json()
+        return self._client.get(f'/crm/v3/pipelines/{segment(object_type)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_pipeline(self, object_type: str, pipeline_id: str) -> dict[str, Any]:
@@ -375,7 +379,9 @@ class HubSpotToolSet:
         _check_object_type(object_type)
         if not pipeline_id:
             raise ValueError('pipeline_id must be a non-empty string')
-        return self._client.get(f'/crm/v3/pipelines/{object_type}/{pipeline_id}').json()
+        return self._client.get(
+            f'/crm/v3/pipelines/{segment(object_type)}/{segment(pipeline_id)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_owners(
@@ -388,11 +394,7 @@ class HubSpotToolSet:
         """List HubSpot owners (assignable agents)."""
         if limit < 1 or limit > 500:
             raise ValueError('limit must be between 1 and 500')
-        params: dict[str, Any] = {'limit': limit}
-        if email is not None:
-            params['email'] = email
-        if after is not None:
-            params['after'] = after
+        params: dict[str, Any] = {'limit': limit, **without_none({'email': email, 'after': after})}
         return self._client.get('/crm/v3/owners', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -400,13 +402,13 @@ class HubSpotToolSet:
         """Return a single owner."""
         if not owner_id:
             raise ValueError('owner_id must be a non-empty string')
-        return self._client.get(f'/crm/v3/owners/{owner_id}').json()
+        return self._client.get(f'/crm/v3/owners/{segment(owner_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_properties(self, object_type: str) -> dict[str, Any]:
         """List property definitions for ``object_type``."""
         _check_object_type(object_type)
-        return self._client.get(f'/crm/v3/properties/{object_type}').json()
+        return self._client.get(f'/crm/v3/properties/{segment(object_type)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_property(self, object_type: str, property_name: str) -> dict[str, Any]:
@@ -414,7 +416,9 @@ class HubSpotToolSet:
         _check_object_type(object_type)
         if not property_name:
             raise ValueError('property_name must be a non-empty string')
-        return self._client.get(f'/crm/v3/properties/{object_type}/{property_name}').json()
+        return self._client.get(
+            f'/crm/v3/properties/{segment(object_type)}/{segment(property_name)}'
+        ).json()
 
     # MARK: - Associations & batch
 
@@ -444,8 +448,8 @@ class HubSpotToolSet:
             raise ValueError('from_object_id and to_object_id must be non-empty')
         if association_type_id is None:
             return self._client.put(
-                f'/crm/v4/objects/{from_object_type}/{from_object_id}/associations/default/'
-                f'{to_object_type}/{to_object_id}',
+                f'/crm/v4/objects/{segment(from_object_type)}/{segment(from_object_id)}/associations/default/'
+                f'{segment(to_object_type)}/{segment(to_object_id)}',
                 json=None,
             ).json()
         if association_category not in {
@@ -457,8 +461,8 @@ class HubSpotToolSet:
                 'association_category must be HUBSPOT_DEFINED, USER_DEFINED, or INTEGRATOR_DEFINED'
             )
         return self._client.put(
-            f'/crm/v4/objects/{from_object_type}/{from_object_id}/associations/'
-            f'{to_object_type}/{to_object_id}',
+            f'/crm/v4/objects/{segment(from_object_type)}/{segment(from_object_id)}/associations/'
+            f'{segment(to_object_type)}/{segment(to_object_id)}',
             json=[
                 {
                     'associationCategory': association_category,
@@ -486,8 +490,8 @@ class HubSpotToolSet:
         if not from_object_id or not to_object_id:
             raise ValueError('from_object_id and to_object_id must be non-empty')
         self._client.delete(
-            f'/crm/v4/objects/{from_object_type}/{from_object_id}/associations/'
-            f'{to_object_type}/{to_object_id}'
+            f'/crm/v4/objects/{segment(from_object_type)}/{segment(from_object_id)}/associations/'
+            f'{segment(to_object_type)}/{segment(to_object_id)}'
         )
         return {'removed': True}
 
@@ -512,7 +516,7 @@ class HubSpotToolSet:
         if properties is not None:
             payload['properties'] = properties
         return self._client.post(
-            f'/crm/v3/objects/{object_type}/batch/read',
+            f'/crm/v3/objects/{segment(object_type)}/batch/read',
             json=payload,
         ).json()
 
@@ -530,7 +534,7 @@ class HubSpotToolSet:
         if not inputs:
             raise ValueError('inputs must contain at least one record')
         return self._client.post(
-            f'/crm/v3/objects/{object_type}/batch/create',
+            f'/crm/v3/objects/{segment(object_type)}/batch/create',
             json={'inputs': inputs},
         ).json()
 
@@ -545,7 +549,7 @@ class HubSpotToolSet:
         if not inputs:
             raise ValueError('inputs must contain at least one record')
         return self._client.post(
-            f'/crm/v3/objects/{object_type}/batch/update',
+            f'/crm/v3/objects/{segment(object_type)}/batch/update',
             json={'inputs': inputs},
         ).json()
 
@@ -566,7 +570,7 @@ class HubSpotToolSet:
             raise ValueError('ids must contain at least one id')
         resolved = [self._extract_object_id(item) for item in ids]
         response = self._client.post(
-            f'/crm/v3/objects/{object_type}/batch/archive',
+            f'/crm/v3/objects/{segment(object_type)}/batch/archive',
             json={'inputs': [{'id': i} for i in resolved]},
         )
         return {'archived': len(resolved), 'status': response.status}

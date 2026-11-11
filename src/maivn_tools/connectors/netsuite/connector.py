@@ -19,6 +19,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require
 
 # MARK: Constants
 
@@ -35,7 +37,7 @@ def _coerce_id(candidate: Any) -> str | int:
     """Resolve a raw NetSuite record id from a dict/string/int."""
     if isinstance(candidate, str) and candidate:
         return candidate
-    if isinstance(candidate, int):
+    if isinstance(candidate, int) and not isinstance(candidate, bool):
         return candidate
     if isinstance(candidate, dict):
         mapping = cast(dict[str, Any], candidate)
@@ -94,8 +96,7 @@ class NetSuiteToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not account_id:
-            raise ValueError('account_id is required')
+        require(account_id=account_id)
         self.connection = connection
         # Account IDs use '_' in the URL but a dash variant is also accepted.
         host_segment = account_id.lower().replace('_', '-')
@@ -159,7 +160,7 @@ class NetSuiteToolSet:
         if q is not None:
             params['q'] = q
         payload: JsonValue = self._client.get(
-            f'/services/rest/record/v1/{record_type}',
+            f'/services/rest/record/v1/{segment(record_type)}',
             params=params,
         ).json()
         items: Any = payload.get('items', []) if isinstance(payload, dict) else []
@@ -199,7 +200,7 @@ class NetSuiteToolSet:
         if not record_type or not record_id:
             raise ValueError('record_type and record_id must be non-empty')
         return self._client.get(
-            f'/services/rest/record/v1/{record_type}/{record_id}',
+            f'/services/rest/record/v1/{segment(record_type)}/{segment(record_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -208,7 +209,7 @@ class NetSuiteToolSet:
         if not record_type or not payload:
             raise ValueError('record_type and payload must be non-empty')
         return self._client.post(
-            f'/services/rest/record/v1/{record_type}',
+            f'/services/rest/record/v1/{segment(record_type)}',
             json=payload,
         ).json()
 
@@ -229,7 +230,7 @@ class NetSuiteToolSet:
         if not record_type or not payload:
             raise ValueError('record_type and payload must be non-empty')
         return self._client.patch(
-            f'/services/rest/record/v1/{record_type}/{resolved}',
+            f'/services/rest/record/v1/{segment(record_type)}/{segment(resolved)}',
             json=payload,
         ).json()
 
@@ -242,5 +243,5 @@ class NetSuiteToolSet:
         if not record_type:
             raise ValueError('record_type must be a non-empty string')
         resolved = _coerce_id(record_id)
-        self._client.delete(f'/services/rest/record/v1/{record_type}/{resolved}')
+        self._client.delete(f'/services/rest/record/v1/{segment(record_type)}/{segment(resolved)}')
         return {'type': record_type, 'id': resolved, 'deleted': True}

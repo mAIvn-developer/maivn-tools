@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -77,10 +79,9 @@ class MetaAdsToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
-        self._version = graph_version
+        self._version = segment(graph_version)
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
             auth=ApiKeyAuth(access_token, query_param='access_token'),
@@ -124,7 +125,9 @@ class MetaAdsToolSet:
                 'business_name',
             ]
         params['fields'] = ','.join(fields)
-        raw: Any = self._client.get(self._path(f'/{user_id}/adaccounts'), params=params).json()
+        raw: Any = self._client.get(
+            self._path(f'/{segment(user_id)}/adaccounts'), params=params
+        ).json()
         payload: dict[str, Any] = cast('dict[str, Any]', raw) if isinstance(raw, dict) else {}
         results: list[Any] = payload.get('data', [])
         summaries: list[dict[str, Any]] = []
@@ -167,7 +170,9 @@ class MetaAdsToolSet:
         params: dict[str, Any] = {}
         if fields is not None:
             params['fields'] = ','.join(fields)
-        return self._client.get(self._path(f'/{resolved_id}'), params=params or None).json()
+        return self._client.get(
+            self._path(f'/{segment(resolved_id)}'), params=params or None
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_campaigns(
@@ -207,7 +212,9 @@ class MetaAdsToolSet:
         params['fields'] = ','.join(fields)
         if effective_status is not None:
             params['effective_status'] = effective_status
-        raw: Any = self._client.get(self._path(f'/{account}/campaigns'), params=params).json()
+        raw: Any = self._client.get(
+            self._path(f'/{segment(account)}/campaigns'), params=params
+        ).json()
         payload: dict[str, Any] = cast('dict[str, Any]', raw) if isinstance(raw, dict) else {}
         results: list[Any] = payload.get('data', [])
         summaries: list[dict[str, Any]] = []
@@ -262,12 +269,9 @@ class MetaAdsToolSet:
             'objective': objective,
             'status': status,
             'special_ad_categories': special_ad_categories or [],
+            **without_none({'daily_budget': daily_budget, 'lifetime_budget': lifetime_budget}),
         }
-        if daily_budget is not None:
-            body['daily_budget'] = daily_budget
-        if lifetime_budget is not None:
-            body['lifetime_budget'] = lifetime_budget
-        return self._client.post(self._path(f'/{account}/campaigns'), params=body).json()
+        return self._client.post(self._path(f'/{segment(account)}/campaigns'), params=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_campaign(
@@ -285,7 +289,7 @@ class MetaAdsToolSet:
         resolved_id = _coerce_id(campaign_id, key='campaign_id')
         if not resolved_id or not fields:
             raise ValueError('campaign_id and fields are required')
-        return self._client.post(self._path(f'/{resolved_id}'), params=fields).json()
+        return self._client.post(self._path(f'/{segment(resolved_id)}'), params=fields).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_campaign(self, campaign_id: Any) -> dict[str, Any]:
@@ -298,7 +302,7 @@ class MetaAdsToolSet:
         resolved_id = _coerce_id(campaign_id, key='campaign_id')
         if not resolved_id:
             raise ValueError('campaign_id is required')
-        return self._client.delete(self._path(f'/{resolved_id}')).json()
+        return self._client.delete(self._path(f'/{segment(resolved_id)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_ad_sets(
@@ -331,7 +335,7 @@ class MetaAdsToolSet:
                 'billing_event',
             ]
         params['fields'] = ','.join(fields)
-        raw: Any = self._client.get(self._path(f'/{account}/adsets'), params=params).json()
+        raw: Any = self._client.get(self._path(f'/{segment(account)}/adsets'), params=params).json()
         payload: dict[str, Any] = cast('dict[str, Any]', raw) if isinstance(raw, dict) else {}
         results: list[Any] = payload.get('data', [])
         summaries: list[dict[str, Any]] = []
@@ -385,7 +389,7 @@ class MetaAdsToolSet:
                 'updated_time',
             ]
         params['fields'] = ','.join(fields)
-        raw: Any = self._client.get(self._path(f'/{account}/ads'), params=params).json()
+        raw: Any = self._client.get(self._path(f'/{segment(account)}/ads'), params=params).json()
         payload: dict[str, Any] = cast('dict[str, Any]', raw) if isinstance(raw, dict) else {}
         results: list[Any] = payload.get('data', [])
         summaries: list[dict[str, Any]] = []
@@ -440,7 +444,9 @@ class MetaAdsToolSet:
             params['time_range'] = _json.dumps(time_range)
         if breakdowns is not None:
             params['breakdowns'] = ','.join(breakdowns)
-        return self._client.get(self._path(f'/{resolved_id}/insights'), params=params).json()
+        return self._client.get(
+            self._path(f'/{segment(resolved_id)}/insights'), params=params
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_custom_audiences(
@@ -472,7 +478,9 @@ class MetaAdsToolSet:
                 'time_updated',
             ]
         params['fields'] = ','.join(fields)
-        raw: Any = self._client.get(self._path(f'/{account}/customaudiences'), params=params).json()
+        raw: Any = self._client.get(
+            self._path(f'/{segment(account)}/customaudiences'), params=params
+        ).json()
         payload: dict[str, Any] = cast('dict[str, Any]', raw) if isinstance(raw, dict) else {}
         results: list[Any] = payload.get('data', [])
         summaries: list[dict[str, Any]] = []

@@ -14,11 +14,13 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_DESTINATIONS_OUTPUT,
     LIST_SOURCES_OUTPUT,
     LIST_WAREHOUSES_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='segment')
@@ -154,17 +156,18 @@ class SegmentToolSet:
         """
         if not user_id and not anonymous_id:
             raise ValueError('user_id or anonymous_id is required')
-        if not event:
-            raise ValueError('event is required')
-        body: dict[str, Any] = {'event': event}
-        if user_id is not None:
-            body['userId'] = user_id
-        if anonymous_id is not None:
-            body['anonymousId'] = anonymous_id
-        if properties is not None:
-            body['properties'] = properties
-        if context is not None:
-            body['context'] = context
+        require(event=event)
+        body: dict[str, Any] = {
+            'event': event,
+            **without_none(
+                {
+                    'userId': user_id,
+                    'anonymousId': anonymous_id,
+                    'properties': properties,
+                    'context': context,
+                }
+            ),
+        }
         return self._require_tracking().post('/v1/track', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -183,15 +186,9 @@ class SegmentToolSet:
         """
         if not user_id and not anonymous_id:
             raise ValueError('user_id or anonymous_id is required')
-        body: dict[str, Any] = {}
-        if user_id is not None:
-            body['userId'] = user_id
-        if anonymous_id is not None:
-            body['anonymousId'] = anonymous_id
-        if traits is not None:
-            body['traits'] = traits
-        if context is not None:
-            body['context'] = context
+        body: dict[str, Any] = without_none(
+            {'userId': user_id, 'anonymousId': anonymous_id, 'traits': traits, 'context': context}
+        )
         return self._require_tracking().post('/v1/identify', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -208,17 +205,13 @@ class SegmentToolSet:
         Use for B2B "user belongs to company X" mappings. At least one of
         ``user_id``/``anonymous_id`` must be provided.
         """
-        if not group_id:
-            raise ValueError('group_id is required')
+        require(group_id=group_id)
         if not user_id and not anonymous_id:
             raise ValueError('user_id or anonymous_id is required')
-        body: dict[str, Any] = {'groupId': group_id}
-        if user_id is not None:
-            body['userId'] = user_id
-        if anonymous_id is not None:
-            body['anonymousId'] = anonymous_id
-        if traits is not None:
-            body['traits'] = traits
+        body: dict[str, Any] = {
+            'groupId': group_id,
+            **without_none({'userId': user_id, 'anonymousId': anonymous_id, 'traits': traits}),
+        }
         return self._require_tracking().post('/v1/group', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -236,15 +229,9 @@ class SegmentToolSet:
         """
         if not user_id and not anonymous_id:
             raise ValueError('user_id or anonymous_id is required')
-        body: dict[str, Any] = {}
-        if name is not None:
-            body['name'] = name
-        if user_id is not None:
-            body['userId'] = user_id
-        if anonymous_id is not None:
-            body['anonymousId'] = anonymous_id
-        if properties is not None:
-            body['properties'] = properties
+        body: dict[str, Any] = without_none(
+            {'name': name, 'userId': user_id, 'anonymousId': anonymous_id, 'properties': properties}
+        )
         return self._require_tracking().post('/v1/page', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -325,9 +312,8 @@ class SegmentToolSet:
         ``list_sources(include_ids=True)``. The ID is an internal handle
         and should not appear in final answers.
         """
-        if not source_id:
-            raise ValueError('source_id is required')
-        return self._require_public().get(f'/sources/{source_id}').json()
+        require(source_id=source_id)
+        return self._require_public().get(f'/sources/{segment(source_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_DESTINATIONS_OUTPUT)

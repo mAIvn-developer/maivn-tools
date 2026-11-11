@@ -13,6 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._ids import resolve_text_id
+from ...runtime._payloads import require, without_none
 
 # MARK: - Helpers
 
@@ -27,36 +30,9 @@ def _format_amount(amount: Any) -> str:
     return f'{value} {currency}'.strip()
 
 
-def _coerce_id(
-    candidate: Any,
-    *,
-    keys: tuple[str, ...] = ('id',),
-) -> str:
+def _coerce_id(candidate: Any, *, keys: tuple[str, ...] = ('id',)) -> str:
     """Resolve a raw PayPal ID from a dict/string/list."""
-    if isinstance(candidate, str) and candidate:
-        return candidate
-    if isinstance(candidate, dict):
-        candidate_dict = cast('dict[str, Any]', candidate)
-        for key in keys:
-            value: Any = candidate_dict.get(key)
-            if isinstance(value, str) and value:
-                return value
-        for nested in candidate_dict.values():
-            nested_value: Any = nested
-            if isinstance(nested_value, dict | list | tuple):
-                try:
-                    return _coerce_id(nested_value, keys=keys)
-                except ValueError:
-                    continue
-    if isinstance(candidate, list | tuple):
-        candidate_seq = cast('list[Any] | tuple[Any, ...]', candidate)
-        for item in candidate_seq:
-            item_value: Any = item
-            try:
-                return _coerce_id(item_value, keys=keys)
-            except ValueError:
-                continue
-    raise ValueError('could not resolve a PayPal ID from the given input')
+    return resolve_text_id(candidate, keys=keys, provider='PayPal')
 
 
 @toolset(prefix='paypal')
@@ -93,8 +69,7 @@ class PayPalToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -132,11 +107,13 @@ class PayPalToolSet:
             raise ValueError('intent must be CAPTURE or AUTHORIZE')
         if not purchase_units:
             raise ValueError('purchase_units must be non-empty')
-        body: dict[str, Any] = {'intent': intent, 'purchase_units': purchase_units}
-        if application_context is not None:
-            body['application_context'] = application_context
-        if payment_source is not None:
-            body['payment_source'] = payment_source
+        body: dict[str, Any] = {
+            'intent': intent,
+            'purchase_units': purchase_units,
+            **without_none(
+                {'application_context': application_context, 'payment_source': payment_source}
+            ),
+        }
         return self._client.post('/v2/checkout/orders', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -144,7 +121,7 @@ class PayPalToolSet:
         """Return one order by PayPal order ID."""
         if not order_id:
             raise ValueError('order_id must be a non-empty string')
-        return self._client.get(f'/v2/checkout/orders/{order_id}').json()
+        return self._client.get(f'/v2/checkout/orders/{segment(order_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def capture_order(self, order_id: str) -> dict[str, Any]:
@@ -156,7 +133,7 @@ class PayPalToolSet:
         if not order_id:
             raise ValueError('order_id must be a non-empty string')
         return self._client.post(
-            f'/v2/checkout/orders/{order_id}/capture',
+            f'/v2/checkout/orders/{segment(order_id)}/capture',
             json={},
         ).json()
 
@@ -170,7 +147,7 @@ class PayPalToolSet:
         if not order_id:
             raise ValueError('order_id must be a non-empty string')
         return self._client.post(
-            f'/v2/checkout/orders/{order_id}/authorize',
+            f'/v2/checkout/orders/{segment(order_id)}/authorize',
             json={},
         ).json()
 
@@ -181,7 +158,7 @@ class PayPalToolSet:
         """Return a captured payment by capture ID."""
         if not capture_id:
             raise ValueError('capture_id must be a non-empty string')
-        return self._client.get(f'/v2/payments/captures/{capture_id}').json()
+        return self._client.get(f'/v2/payments/captures/{segment(capture_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def refund_capture(
@@ -199,15 +176,11 @@ class PayPalToolSet:
         it for a full refund. Always confirm with the user before calling.
         """
         resolved = _coerce_id(capture_id, keys=('capture_id', 'id'))
-        body: dict[str, Any] = {}
-        if amount is not None:
-            body['amount'] = amount
-        if note_to_payer is not None:
-            body['note_to_payer'] = note_to_payer
-        if invoice_id is not None:
-            body['invoice_id'] = invoice_id
+        body: dict[str, Any] = without_none(
+            {'amount': amount, 'note_to_payer': note_to_payer, 'invoice_id': invoice_id}
+        )
         return self._client.post(
-            f'/v2/payments/captures/{resolved}/refund',
+            f'/v2/payments/captures/{segment(resolved)}/refund',
             json=body or {},
         ).json()
 
@@ -216,7 +189,7 @@ class PayPalToolSet:
         """Return an authorization by ID."""
         if not authorization_id:
             raise ValueError('authorization_id must be a non-empty string')
-        return self._client.get(f'/v2/payments/authorizations/{authorization_id}').json()
+        return self._client.get(f'/v2/payments/authorizations/{segment(authorization_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def void_authorization(self, authorization_id: Any) -> dict[str, Any]:
@@ -229,7 +202,7 @@ class PayPalToolSet:
         """
         resolved = _coerce_id(authorization_id, keys=('authorization_id', 'id'))
         response = self._client.post(
-            f'/v2/payments/authorizations/{resolved}/void',
+            f'/v2/payments/authorizations/{segment(resolved)}/void',
             json={},
         )
         return {'id': resolved, 'voided': True, 'status': response.status}
@@ -251,11 +224,10 @@ class PayPalToolSet:
         """
         if not plan_id:
             raise ValueError('plan_id must be a non-empty string')
-        body: dict[str, Any] = {'plan_id': plan_id}
-        if subscriber is not None:
-            body['subscriber'] = subscriber
-        if application_context is not None:
-            body['application_context'] = application_context
+        body: dict[str, Any] = {
+            'plan_id': plan_id,
+            **without_none({'subscriber': subscriber, 'application_context': application_context}),
+        }
         return self._client.post('/v1/billing/subscriptions', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -263,7 +235,7 @@ class PayPalToolSet:
         """Return one subscription by ID."""
         if not subscription_id:
             raise ValueError('subscription_id must be a non-empty string')
-        return self._client.get(f'/v1/billing/subscriptions/{subscription_id}').json()
+        return self._client.get(f'/v1/billing/subscriptions/{segment(subscription_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def cancel_subscription(
@@ -280,7 +252,7 @@ class PayPalToolSet:
         """
         resolved = _coerce_id(subscription_id, keys=('subscription_id', 'id'))
         response = self._client.post(
-            f'/v1/billing/subscriptions/{resolved}/cancel',
+            f'/v1/billing/subscriptions/{segment(resolved)}/cancel',
             json={'reason': reason},
         )
         return {'id': resolved, 'cancelled': True, 'status': response.status}
@@ -299,7 +271,7 @@ class PayPalToolSet:
         """
         resolved = _coerce_id(subscription_id, keys=('subscription_id', 'id'))
         response = self._client.post(
-            f'/v1/billing/subscriptions/{resolved}/suspend',
+            f'/v1/billing/subscriptions/{segment(resolved)}/suspend',
             json={'reason': reason},
         )
         return {'id': resolved, 'suspended': True, 'status': response.status}
@@ -357,4 +329,4 @@ class PayPalToolSet:
         """Return one dispute's full record by ID."""
         if not dispute_id:
             raise ValueError('dispute_id must be a non-empty string')
-        return self._client.get(f'/v1/customer/disputes/{dispute_id}').json()
+        return self._client.get(f'/v1/customer/disputes/{segment(dispute_id)}').json()

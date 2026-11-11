@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from typing import Any, cast
-from urllib.parse import quote
 
 from maivn import tool_output, toolify, toolset
 
@@ -14,10 +13,19 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_DASHBOARDS_OUTPUT,
     LIST_LOOKS_OUTPUT,
     LIST_USERS_OUTPUT,
+)
+from ...runtime._payloads import require, without_none
+from ...runtime._urls import require_https_base_url
+
+
+# Looker run formats (run_look and run_query).
+_RESULT_FORMATS = frozenset(
+    {'json', 'json_detail', 'csv', 'txt', 'html', 'md', 'xlsx', 'sql', 'png', 'jpg'}
 )
 
 
@@ -57,11 +65,10 @@ class LookerToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not base_url or not access_token:
-            raise ValueError('base_url and access_token are required')
+        require(base_url=base_url, access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
-            base_url=base_url.rstrip('/'),
+            base_url=require_https_base_url(base_url, name='base_url').rstrip('/'),
             auth=BearerTokenAuth(access_token, scheme='token'),
             transport=transport,
             default_headers={
@@ -157,11 +164,10 @@ class LookerToolSet:
         Pagination uses ``limit``/``offset`` (Looker's supported scheme;
         ``page``/``per_page`` are deprecated).
         """
-        params: dict[str, Any] = {'limit': limit}
-        if fields is not None:
-            params['fields'] = fields
-        if offset is not None:
-            params['offset'] = offset
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'fields': fields, 'offset': offset}),
+        }
         payload: Any = self._client.get('/api/4.0/looks', params=params).json()
         if not isinstance(payload, list):
             return cast(dict[str, Any], payload)
@@ -186,12 +192,11 @@ class LookerToolSet:
         ``list_looks(include_ids=True)``. The ID is an internal handle and
         should not appear in final answers.
         """
-        if not look_id:
-            raise ValueError('look_id is required')
+        require(look_id=look_id)
         params: dict[str, Any] = {}
         if fields is not None:
             params['fields'] = fields
-        return self._client.get(f'/api/4.0/looks/{look_id}', params=params or None).json()
+        return self._client.get(f'/api/4.0/looks/{segment(look_id)}', params=params or None).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def run_look(
@@ -208,26 +213,14 @@ class LookerToolSet:
         ``json`` for normal data work. Returns either the parsed JSON or
         a ``{"status", "body"}`` dict for non-JSON formats.
         """
-        if not look_id:
-            raise ValueError('look_id is required')
-        if result_format not in {
-            'json',
-            'json_detail',
-            'csv',
-            'txt',
-            'html',
-            'md',
-            'xlsx',
-            'sql',
-            'png',
-            'jpg',
-        }:
+        require(look_id=look_id)
+        if result_format not in _RESULT_FORMATS:
             raise ValueError('invalid result_format')
         params: dict[str, Any] = {}
         if limit is not None:
             params['limit'] = limit
         response = self._client.get(
-            f'/api/4.0/looks/{look_id}/run/{result_format}',
+            f'/api/4.0/looks/{segment(look_id)}/run/{segment(result_format)}',
             params=params or None,
         )
         try:
@@ -280,13 +273,12 @@ class LookerToolSet:
         ``list_dashboards(include_ids=True)``. The ID is an internal
         handle and should not appear in final answers.
         """
-        if not dashboard_id:
-            raise ValueError('dashboard_id is required')
+        require(dashboard_id=dashboard_id)
         params: dict[str, Any] = {}
         if fields is not None:
             params['fields'] = fields
         return self._client.get(
-            f'/api/4.0/dashboards/{dashboard_id}',
+            f'/api/4.0/dashboards/{segment(dashboard_id)}',
             params=params or None,
         ).json()
 
@@ -307,19 +299,13 @@ class LookerToolSet:
         ``{"id": <query_id>, ...}``; pass the ``id`` to :meth:`run_query`
         to execute.
         """
-        if not model or not view or not fields:
-            raise ValueError('model, view, and fields are required')
+        require(model=model, view=view, fields=fields)
         body: dict[str, Any] = {
             'model': model,
             'view': view,
             'fields': fields,
+            **without_none({'filters': filters, 'sorts': sorts, 'limit': limit}),
         }
-        if filters is not None:
-            body['filters'] = filters
-        if sorts is not None:
-            body['sorts'] = sorts
-        if limit is not None:
-            body['limit'] = limit
         return self._client.post('/api/4.0/queries', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -334,9 +320,12 @@ class LookerToolSet:
         ``query_id`` comes from ``create_query``. Returns parsed JSON for
         ``json`` format, otherwise ``{"status", "body"}``.
         """
-        if not query_id:
-            raise ValueError('query_id is required')
-        response = self._client.get(f'/api/4.0/queries/{query_id}/run/{result_format}')
+        require(query_id=query_id)
+        if result_format not in _RESULT_FORMATS:
+            raise ValueError('invalid result_format')
+        response = self._client.get(
+            f'/api/4.0/queries/{segment(query_id)}/run/{segment(result_format)}'
+        )
         try:
             return response.json()
         except ValueError:
@@ -359,11 +348,10 @@ class LookerToolSet:
         ``include_ids=True``. Pagination uses ``limit``/``offset`` (Looker's
         supported scheme; ``page``/``per_page`` are deprecated).
         """
-        params: dict[str, Any] = {'limit': limit}
-        if offset is not None:
-            params['offset'] = offset
-        if sorts is not None:
-            params['sorts'] = sorts
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'offset': offset, 'sorts': sorts}),
+        }
         payload: Any = self._client.get('/api/4.0/users', params=params).json()
         if not isinstance(payload, list):
             return cast(dict[str, Any], payload)
@@ -391,12 +379,10 @@ class LookerToolSet:
         the raw search payload. Pagination uses ``limit``/``offset``
         (Looker's supported scheme; ``page``/``per_page`` are deprecated).
         """
-        if not terms:
-            raise ValueError('terms is required')
-        params: dict[str, Any] = {'limit': limit}
-        if types is not None:
-            params['types'] = types
-        if offset is not None:
-            params['offset'] = offset
-        path = f'/api/4.0/content/{quote(terms, safe="")}'
+        require(terms=terms)
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'types': types, 'offset': offset}),
+        }
+        path = f'/api/4.0/content/{segment(terms)}'
         return self._client.get(path, params=params).json()

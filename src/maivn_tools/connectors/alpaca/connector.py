@@ -19,6 +19,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import without_none
 
 
 class _AlpacaAuth(AuthStrategy):
@@ -216,7 +218,7 @@ class AlpacaToolSet:
         """
         if not symbol:
             raise ValueError('symbol must be a non-empty string')
-        return self._trading.get(f'/v2/positions/{symbol}').json()
+        return self._trading.get(f'/v2/positions/{segment(symbol)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_activities(
@@ -240,14 +242,9 @@ class AlpacaToolSet:
         params: dict[str, Any] = {'page_size': page_size}
         if activity_types is not None:
             params['activity_types'] = ','.join(activity_types)
-        if date is not None:
-            params['date'] = date
-        if until is not None:
-            params['until'] = until
-        if after is not None:
-            params['after'] = after
-        if direction is not None:
-            params['direction'] = direction
+        params.update(
+            without_none({'date': date, 'until': until, 'after': after, 'direction': direction})
+        )
         return self._trading.get('/v2/account/activities', params=params).json()
 
     # MARK: - Watchlists & assets
@@ -277,11 +274,10 @@ class AlpacaToolSet:
         """
         if limit < 1:
             raise ValueError('limit must be positive')
-        params: dict[str, Any] = {'status': status}
-        if asset_class is not None:
-            params['asset_class'] = asset_class
-        if exchange is not None:
-            params['exchange'] = exchange
+        params: dict[str, Any] = {
+            'status': status,
+            **without_none({'asset_class': asset_class, 'exchange': exchange}),
+        }
         assets: Any = self._trading.get('/v2/assets', params=params).json()
         if raw:
             return {'assets': assets, 'mode': self._mode}
@@ -366,11 +362,12 @@ class AlpacaToolSet:
         """
         if limit < 1 or limit > 500:
             raise ValueError('limit must be between 1 and 500')
-        params: dict[str, Any] = {'status': status, 'limit': limit, 'direction': direction}
-        if after is not None:
-            params['after'] = after
-        if until is not None:
-            params['until'] = until
+        params: dict[str, Any] = {
+            'status': status,
+            'limit': limit,
+            'direction': direction,
+            **without_none({'after': after, 'until': until}),
+        }
         if symbols is not None:
             params['symbols'] = ','.join(symbols)
         orders: Any = self._trading.get('/v2/orders', params=params).json()
@@ -415,7 +412,7 @@ class AlpacaToolSet:
         """
         if not order_id:
             raise ValueError('order_id must be a non-empty string')
-        return self._trading.get(f'/v2/orders/{order_id}').json()
+        return self._trading.get(f'/v2/orders/{segment(order_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def submit_order(
@@ -454,19 +451,17 @@ class AlpacaToolSet:
             'side': side,
             'type': type,
             'time_in_force': time_in_force,
+            **without_none(
+                {
+                    'qty': qty,
+                    'notional': notional,
+                    'limit_price': limit_price,
+                    'stop_price': stop_price,
+                    'client_order_id': client_order_id,
+                    'extended_hours': extended_hours,
+                }
+            ),
         }
-        if qty is not None:
-            body['qty'] = qty
-        if notional is not None:
-            body['notional'] = notional
-        if limit_price is not None:
-            body['limit_price'] = limit_price
-        if stop_price is not None:
-            body['stop_price'] = stop_price
-        if client_order_id is not None:
-            body['client_order_id'] = client_order_id
-        if extended_hours is not None:
-            body['extended_hours'] = extended_hours
         response = self._trading.post(
             '/v2/orders',
             json=body,
@@ -487,7 +482,7 @@ class AlpacaToolSet:
         order_id = _select_id_from_value(order, ('order_id', 'id', 'client_order_id'))
         if not order_id:
             raise ValueError('order must be an order id or order dict with an id')
-        response = self._trading.delete(f'/v2/orders/{order_id}')
+        response = self._trading.delete(f'/v2/orders/{segment(order_id)}')
         return {'id': order_id, 'cancelled': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
@@ -525,7 +520,7 @@ class AlpacaToolSet:
         if qty is not None:
             params['qty'] = qty
         return self._trading.delete(
-            f'/v2/positions/{symbol}',
+            f'/v2/positions/{segment(symbol)}',
             params=params or None,
         ).json()
 
@@ -552,7 +547,7 @@ class AlpacaToolSet:
         if feed is not None:
             params['feed'] = feed
         return self._data.get(
-            f'/v2/stocks/{symbol}/quotes/latest',
+            f'/v2/stocks/{segment(symbol)}/quotes/latest',
             params=params or None,
         ).json()
 
@@ -571,7 +566,7 @@ class AlpacaToolSet:
         if feed is not None:
             params['feed'] = feed
         return self._data.get(
-            f'/v2/stocks/{symbol}/trades/latest',
+            f'/v2/stocks/{segment(symbol)}/trades/latest',
             params=params or None,
         ).json()
 
@@ -600,15 +595,13 @@ class AlpacaToolSet:
             raise ValueError('symbol and timeframe must be non-empty')
         if limit < 1 or limit > 10_000:
             raise ValueError('limit must be between 1 and 10000')
-        params: dict[str, Any] = {'timeframe': timeframe, 'limit': limit}
-        if feed is not None:
-            params['feed'] = feed
-        if start is not None:
-            params['start'] = start
-        if end is not None:
-            params['end'] = end
+        params: dict[str, Any] = {
+            'timeframe': timeframe,
+            'limit': limit,
+            **without_none({'feed': feed, 'start': start, 'end': end}),
+        }
         return self._data.get(
-            f'/v2/stocks/{symbol}/bars',
+            f'/v2/stocks/{segment(symbol)}/bars',
             params=params,
         ).json()
 
@@ -628,9 +621,5 @@ class AlpacaToolSet:
         Returns ``[{"date": ..., "open": ..., "close": ...}]`` — useful
         for planning around holidays and half-days.
         """
-        params: dict[str, Any] = {}
-        if start is not None:
-            params['start'] = start
-        if end is not None:
-            params['end'] = end
+        params: dict[str, Any] = without_none({'start': start, 'end': end})
         return self._trading.get('/v2/calendar', params=params or None).json()

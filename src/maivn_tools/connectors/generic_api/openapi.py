@@ -134,9 +134,12 @@ class OpenAPIConnector:
                 or operation.method.upper() in _DESTRUCTIVE_METHODS
             )
             query_params, path_params = _split_parameters(operation.parameters)
-            body_params: tuple[str, ...] = ()
-            if operation.has_request_body and operation.method.upper() not in _SAFE_METHODS:
-                body_params = ('body',)
+            # The requestBody is sent as the body itself, through one 'body' argument.
+            body_param = (
+                'body'
+                if operation.has_request_body and operation.method.upper() not in _SAFE_METHODS
+                else None
+            )
             endpoints.append(
                 HttpEndpoint(
                     name=operation.operation_id,
@@ -146,7 +149,7 @@ class OpenAPIConnector:
                     permissions=permissions,
                     destructive=destructive,
                     query_params=query_params,
-                    body_params=body_params,
+                    body_param=body_param,
                 )
             )
             _ = path_params  # path params are derived from the path string

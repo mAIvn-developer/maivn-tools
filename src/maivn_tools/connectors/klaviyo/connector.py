@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Any, TypeGuard, cast
+from typing import Any, TypeGuard
 
 from maivn import tool_output, toolify, toolset
 
@@ -13,12 +13,14 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_CAMPAIGNS_OUTPUT,
     LIST_FLOWS_OUTPUT,
     LIST_LISTS_OUTPUT,
     LIST_PROFILES_OUTPUT,
 )
+from ...runtime._payloads import as_dict, require, without_none
 
 # MARK: - Constants
 
@@ -29,15 +31,6 @@ _API_REVISION = '2025-04-15'
 
 
 # MARK: - Helpers
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    """Return ``value`` if it is a mapping, otherwise an empty dict.
-
-    Used to coerce loosely typed JSON:API fields (``attributes``, ``links``)
-    decoded from untyped HTTP responses into a typed mapping.
-    """
-    return cast('dict[str, Any]', value) if isinstance(value, dict) else {}
 
 
 def _is_mapping(value: Any) -> TypeGuard[dict[str, Any]]:
@@ -70,8 +63,7 @@ class KlaviyoToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -95,7 +87,7 @@ class KlaviyoToolSet:
         index: int,
         include_ids: bool,
     ) -> dict[str, Any]:
-        attrs = _as_dict(profile.get('attributes') or {})
+        attrs = as_dict(profile.get('attributes') or {})
         first = attrs.get('first_name') or ''
         last = attrs.get('last_name') or ''
         email = attrs.get('email') or ''
@@ -117,7 +109,7 @@ class KlaviyoToolSet:
         index: int,
         include_ids: bool,
     ) -> dict[str, Any]:
-        attrs = _as_dict(klist.get('attributes') or {})
+        attrs = as_dict(klist.get('attributes') or {})
         summary: dict[str, Any] = {
             'list_ref': f'list_{index}',
             'name': attrs.get('name', ''),
@@ -134,7 +126,7 @@ class KlaviyoToolSet:
         index: int,
         include_ids: bool,
     ) -> dict[str, Any]:
-        attrs = _as_dict(campaign.get('attributes') or {})
+        attrs = as_dict(campaign.get('attributes') or {})
         summary: dict[str, Any] = {
             'campaign_ref': f'campaign_{index}',
             'name': attrs.get('name', ''),
@@ -153,7 +145,7 @@ class KlaviyoToolSet:
         index: int,
         include_ids: bool,
     ) -> dict[str, Any]:
-        attrs = _as_dict(flow.get('attributes') or {})
+        attrs = as_dict(flow.get('attributes') or {})
         summary: dict[str, Any] = {
             'flow_ref': f'flow_{index}',
             'name': attrs.get('name', ''),
@@ -188,13 +180,10 @@ class KlaviyoToolSet:
         """
         if page_size < 1 or page_size > 100:
             raise ValueError('page_size must be between 1 and 100')
-        params: dict[str, Any] = {'page[size]': page_size}
-        if filter is not None:
-            params['filter'] = filter
-        if sort is not None:
-            params['sort'] = sort
-        if page_cursor is not None:
-            params['page[cursor]'] = page_cursor
+        params: dict[str, Any] = {
+            'page[size]': page_size,
+            **without_none({'filter': filter, 'sort': sort, 'page[cursor]': page_cursor}),
+        }
         payload: dict[str, Any] = self._client.get('/api/profiles', params=params).json()
         if include_raw:
             return payload
@@ -204,7 +193,7 @@ class KlaviyoToolSet:
             for i, p in enumerate(items, start=1)
             if _is_mapping(p)
         ]
-        links = _as_dict(payload.get('links') or {})
+        links = as_dict(payload.get('links') or {})
         return {
             'profiles': summaries,
             'count': len(summaries),
@@ -219,7 +208,7 @@ class KlaviyoToolSet:
         """
         if not profile_id:
             raise ValueError('profile_id must be a non-empty string')
-        return self._client.get(f'/api/profiles/{profile_id}').json()
+        return self._client.get(f'/api/profiles/{segment(profile_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_profile(
@@ -236,10 +225,7 @@ class KlaviyoToolSet:
         if not email and not phone_number:
             raise ValueError('provide email or phone_number')
         attrs: dict[str, Any] = dict(attributes or {})
-        if email is not None:
-            attrs['email'] = email
-        if phone_number is not None:
-            attrs['phone_number'] = phone_number
+        attrs.update(without_none({'email': email, 'phone_number': phone_number}))
         return self._client.post(
             '/api/profiles',
             json={'data': {'type': 'profile', 'attributes': attrs}},
@@ -254,7 +240,7 @@ class KlaviyoToolSet:
         if not profile_id or not attributes:
             raise ValueError('profile_id and attributes must be non-empty')
         return self._client.patch(
-            f'/api/profiles/{profile_id}',
+            f'/api/profiles/{segment(profile_id)}',
             json={
                 'data': {
                     'type': 'profile',
@@ -320,7 +306,7 @@ class KlaviyoToolSet:
         if not list_id or not profile_ids:
             raise ValueError('list_id and profile_ids must be non-empty')
         response = self._client.post(
-            f'/api/lists/{list_id}/relationships/profiles',
+            f'/api/lists/{segment(list_id)}/relationships/profiles',
             json={'data': [{'type': 'profile', 'id': pid} for pid in profile_ids]},
         )
         return {'list_id': list_id, 'added': profile_ids, 'status': response.status}
@@ -334,7 +320,7 @@ class KlaviyoToolSet:
         if not list_id or not profile_ids:
             raise ValueError('list_id and profile_ids must be non-empty')
         response = self._client.delete(
-            f'/api/lists/{list_id}/relationships/profiles',
+            f'/api/lists/{segment(list_id)}/relationships/profiles',
             json={'data': [{'type': 'profile', 'id': pid} for pid in profile_ids]},
         )
         return {'list_id': list_id, 'removed': profile_ids, 'status': response.status}
@@ -369,11 +355,8 @@ class KlaviyoToolSet:
             'metric': {'data': {'type': 'metric', 'attributes': {'name': metric_name}}},
             'profile': {'data': profile},
             'properties': properties if properties is not None else {},
+            **without_none({'value': value, 'time': time}),
         }
-        if value is not None:
-            attributes['value'] = value
-        if time is not None:
-            attributes['time'] = time
         return self._client.post(
             '/api/events',
             json={'data': {'type': 'event', 'attributes': attributes}},
@@ -430,7 +413,7 @@ class KlaviyoToolSet:
         """
         if not campaign_id:
             raise ValueError('campaign_id must be a non-empty string')
-        return self._client.get(f'/api/campaigns/{campaign_id}').json()
+        return self._client.get(f'/api/campaigns/{segment(campaign_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_FLOWS_OUTPUT)

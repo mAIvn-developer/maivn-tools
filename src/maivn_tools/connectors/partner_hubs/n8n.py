@@ -10,6 +10,8 @@ created in n8n's Settings -> API.
 
 from __future__ import annotations
 
+import urllib.parse
+
 from typing import Any, cast
 
 from maivn import toolify, toolset
@@ -19,6 +21,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import without_none
+from ...runtime._urls import require_provider_url
 
 # MARK: - Constants
 
@@ -141,6 +146,7 @@ class N8nToolSet:
             default_headers={'Accept': 'application/json'},
         )
         self._webhook_client = HttpClient(transport=transport)
+        self._instance_host = urllib.parse.urlsplit(base_url).hostname or ''
 
     # MARK: - Tools
 
@@ -201,7 +207,7 @@ class N8nToolSet:
         resolved_id = _coerce_id(workflow_id, 'workflow_id', 'id')
         if not resolved_id:
             raise ValueError('workflow_id must be a non-empty string')
-        return self._client.get(f'/api/v1/workflows/{resolved_id}').json()
+        return self._client.get(f'/api/v1/workflows/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def activate_workflow(self, workflow_id: Any, *, active: bool = True) -> dict[str, Any]:
@@ -215,7 +221,7 @@ class N8nToolSet:
         if not resolved_id:
             raise ValueError('workflow_id must be a non-empty string')
         suffix = 'activate' if active else 'deactivate'
-        return self._client.post(f'/api/v1/workflows/{resolved_id}/{suffix}').json()
+        return self._client.post(f'/api/v1/workflows/{segment(resolved_id)}/{suffix}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_executions(
@@ -243,13 +249,10 @@ class N8nToolSet:
         if status is not None and status not in _EXECUTION_STATUSES:
             allowed = ', '.join(sorted(_EXECUTION_STATUSES))
             raise ValueError(f'status must be one of: {allowed}')
-        params: dict[str, Any] = {'limit': limit}
-        if workflow_id is not None:
-            params['workflowId'] = workflow_id
-        if status is not None:
-            params['status'] = status
-        if cursor is not None:
-            params['cursor'] = cursor
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'workflowId': workflow_id, 'status': status, 'cursor': cursor}),
+        }
         payload: dict[str, Any] = self._client.get('/api/v1/executions', params=params).json()
         if raw:
             return payload
@@ -283,5 +286,7 @@ class N8nToolSet:
         """
         if not webhook_url:
             raise ValueError('webhook_url must be a non-empty string')
+        # Self-hosted: the only webhook host is the configured instance's.
+        require_provider_url(webhook_url, name='webhook_url', hosts=(self._instance_host,))
         response = self._webhook_client.post(webhook_url, json=payload or {})
         return {'status': response.status, 'delivered': True}

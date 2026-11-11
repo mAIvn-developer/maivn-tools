@@ -22,6 +22,8 @@ class ApiKeyAuth(AuthStrategy):
         query_param: Query parameter name to set, when authenticating via URL.
         prefix: Optional prefix to prepend to the key (for providers that
             require ``"Token <key>"``).
+        separator: Text between prefix and the key (default one space;
+            PagerDuty's ``"Token token=<key>"`` needs none).
 
     Exactly one of ``header`` or ``query_param`` must be provided.
     """
@@ -35,6 +37,7 @@ class ApiKeyAuth(AuthStrategy):
         header: str | None = None,
         query_param: str | None = None,
         prefix: str | None = None,
+        separator: str = ' ',
     ) -> None:
         if not api_key:
             raise ValueError('api_key must be a non-empty string')
@@ -44,9 +47,10 @@ class ApiKeyAuth(AuthStrategy):
         self._header = header
         self._query_param = query_param
         self._prefix = prefix
+        self._separator = separator
 
     def apply(self, request: dict[str, Any]) -> dict[str, Any]:
-        value = f'{self._prefix} {self._api_key}' if self._prefix else self._api_key
+        value = f'{self._prefix}{self._separator}{self._api_key}' if self._prefix else self._api_key
         if self._header is not None:
             headers = dict(request.get('headers') or {})
             headers[self._header] = value

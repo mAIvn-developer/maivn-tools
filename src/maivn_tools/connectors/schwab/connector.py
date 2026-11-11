@@ -19,44 +19,11 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._ids import select_id_from_value
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
-
-
-def _select_id_from_value(
-    value: Any,
-    keys: tuple[str, ...],
-) -> str | None:
-    """Walk a dict/list/string structure and return the first matching ID."""
-    if isinstance(value, str):
-        text = value.strip()
-        return text or None
-    if isinstance(value, int) and not isinstance(value, bool):
-        if value == 0:
-            return None
-        return str(value)
-    if isinstance(value, dict):
-        mapping = cast(dict[Any, Any], value)
-        for key in keys:
-            candidate: Any = mapping.get(key)
-            resolved = _select_id_from_value(candidate, keys)
-            if resolved is not None:
-                return resolved
-        for nested in mapping.values():
-            nested_value: Any = nested
-            if isinstance(nested_value, dict | list | tuple):
-                resolved = _select_id_from_value(nested_value, keys)
-                if resolved is not None:
-                    return resolved
-        return None
-    if isinstance(value, list | tuple):
-        sequence = cast('list[Any] | tuple[Any, ...]', value)
-        for item in sequence:
-            item_value: Any = item
-            resolved = _select_id_from_value(item_value, keys)
-            if resolved is not None:
-                return resolved
-    return None
 
 
 # MARK: ToolSet
@@ -86,8 +53,7 @@ class SchwabToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -176,7 +142,7 @@ class SchwabToolSet:
         if fields is not None:
             params['fields'] = ','.join(fields)
         return self._client.get(
-            f'/trader/v1/accounts/{account_hash}',
+            f'/trader/v1/accounts/{segment(account_hash)}',
             params=params or None,
         ).json()
 
@@ -219,7 +185,7 @@ class SchwabToolSet:
         if status is not None:
             params['status'] = status
         payload: Any = self._client.get(
-            f'/trader/v1/accounts/{account_hash}/orders',
+            f'/trader/v1/accounts/{segment(account_hash)}/orders',
             params=params,
         ).json()
         if raw:
@@ -276,7 +242,7 @@ class SchwabToolSet:
         if not account_hash or not payload:
             raise ValueError('account_hash and payload must be non-empty')
         response = self._client.post(
-            f'/trader/v1/accounts/{account_hash}/orders',
+            f'/trader/v1/accounts/{segment(account_hash)}/orders',
             json=payload,
         )
         return {'status': response.status, 'headers': dict(response.headers)}
@@ -292,11 +258,11 @@ class SchwabToolSet:
         """
         if not account_hash:
             raise ValueError('account_hash must be a non-empty string')
-        order_id = _select_id_from_value(order, ('order_id', 'orderId', 'id'))
+        order_id = select_id_from_value(order, ('order_id', 'orderId', 'id'))
         if not order_id:
             raise ValueError('order must be an order id or order dict with an id')
         response = self._client.delete(
-            f'/trader/v1/accounts/{account_hash}/orders/{order_id}',
+            f'/trader/v1/accounts/{segment(account_hash)}/orders/{segment(order_id)}',
         )
         return {'id': order_id, 'cancelled': True, 'status': response.status}
 
@@ -373,19 +339,19 @@ class SchwabToolSet:
         """
         if not symbol:
             raise ValueError('symbol must be a non-empty string')
-        params: dict[str, Any] = {'symbol': symbol}
-        if period_type is not None:
-            params['periodType'] = period_type
-        if period is not None:
-            params['period'] = period
-        if frequency_type is not None:
-            params['frequencyType'] = frequency_type
-        if frequency is not None:
-            params['frequency'] = frequency
-        if start_date is not None:
-            params['startDate'] = start_date
-        if end_date is not None:
-            params['endDate'] = end_date
+        params: dict[str, Any] = {
+            'symbol': symbol,
+            **without_none(
+                {
+                    'periodType': period_type,
+                    'period': period,
+                    'frequencyType': frequency_type,
+                    'frequency': frequency,
+                    'startDate': start_date,
+                    'endDate': end_date,
+                }
+            ),
+        }
         return self._client.get(
             '/marketdata/v1/pricehistory',
             params=params,

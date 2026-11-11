@@ -12,7 +12,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._urls import require_dns_label
 from .._aws.sigv4 import SigV4Auth
+from ...runtime._payloads import require, without_none
 
 _SUMMARY_MAX = 25
 
@@ -69,11 +71,10 @@ class AmazonCloudWatchLogsToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_key or not secret_key:
-            raise ValueError('access_key and secret_key are required')
+        require(access_key=access_key, secret_key=secret_key)
         self.connection = connection
         self._client = HttpClient(
-            base_url=f'https://logs.{region}.amazonaws.com',
+            base_url=f'https://logs.{require_dns_label(region, name="region")}.amazonaws.com',
             auth=SigV4Auth(
                 access_key=access_key,
                 secret_key=secret_key,
@@ -119,11 +120,10 @@ class AmazonCloudWatchLogsToolSet:
         """
         if limit < 1 or limit > 50:
             raise ValueError('limit must be between 1 and 50')
-        body: dict[str, Any] = {'limit': limit}
-        if log_group_name_prefix is not None:
-            body['logGroupNamePrefix'] = log_group_name_prefix
-        if next_token is not None:
-            body['nextToken'] = next_token
+        body: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'logGroupNamePrefix': log_group_name_prefix, 'nextToken': next_token}),
+        }
         payload = self._call('DescribeLogGroups', body)
         if not include_metadata:
             return payload
@@ -158,13 +158,11 @@ class AmazonCloudWatchLogsToolSet:
         Returns the provider acknowledgement. Use ``put_retention_policy``
         after creation to set retention (default is "never expire").
         """
-        if not log_group_name:
-            raise ValueError('log_group_name is required')
-        body: dict[str, Any] = {'logGroupName': log_group_name}
-        if tags is not None:
-            body['tags'] = tags
-        if kms_key_id is not None:
-            body['kmsKeyId'] = kms_key_id
+        require(log_group_name=log_group_name)
+        body: dict[str, Any] = {
+            'logGroupName': log_group_name,
+            **without_none({'tags': tags, 'kmsKeyId': kms_key_id}),
+        }
         return self._call('CreateLogGroup', body)
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -196,8 +194,7 @@ class AmazonCloudWatchLogsToolSet:
         1827, 3653).
         """
         name = _coerce_log_group_name(log_group_name)
-        if not retention_in_days:
-            raise ValueError('retention_in_days is required')
+        require(retention_in_days=retention_in_days)
         return self._call(
             'PutRetentionPolicy',
             {
@@ -235,11 +232,10 @@ class AmazonCloudWatchLogsToolSet:
             'orderBy': order_by,
             'descending': descending,
             'limit': limit,
+            **without_none(
+                {'logStreamNamePrefix': log_stream_name_prefix, 'nextToken': next_token}
+            ),
         }
-        if log_stream_name_prefix is not None:
-            body['logStreamNamePrefix'] = log_stream_name_prefix
-        if next_token is not None:
-            body['nextToken'] = next_token
         payload = self._call('DescribeLogStreams', body)
         if not include_metadata:
             return payload
@@ -279,20 +275,14 @@ class AmazonCloudWatchLogsToolSet:
         ``message``, ``ingestionTime``.
         """
         name = _coerce_log_group_name(log_group_name)
-        if not log_stream_name:
-            raise ValueError('log_stream_name is required')
+        require(log_stream_name=log_stream_name)
         body: dict[str, Any] = {
             'logGroupName': name,
             'logStreamName': log_stream_name,
             'limit': limit,
             'startFromHead': start_from_head,
+            **without_none({'startTime': start_time, 'endTime': end_time, 'nextToken': next_token}),
         }
-        if start_time is not None:
-            body['startTime'] = start_time
-        if end_time is not None:
-            body['endTime'] = end_time
-        if next_token is not None:
-            body['nextToken'] = next_token
         return self._call('GetLogEvents', body)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -317,15 +307,15 @@ class AmazonCloudWatchLogsToolSet:
         body: dict[str, Any] = {
             'logGroupName': name,
             'limit': limit,
+            **without_none(
+                {
+                    'filterPattern': filter_pattern,
+                    'startTime': start_time,
+                    'endTime': end_time,
+                    'nextToken': next_token,
+                }
+            ),
         }
-        if filter_pattern is not None:
-            body['filterPattern'] = filter_pattern
-        if start_time is not None:
-            body['startTime'] = start_time
-        if end_time is not None:
-            body['endTime'] = end_time
-        if next_token is not None:
-            body['nextToken'] = next_token
         return self._call('FilterLogEvents', body)
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -344,8 +334,7 @@ class AmazonCloudWatchLogsToolSet:
         PutLogEvents response.
         """
         name = _coerce_log_group_name(log_group_name)
-        if not log_stream_name or not log_events:
-            raise ValueError('log_stream_name and log_events are required')
+        require(log_stream_name=log_stream_name, log_events=log_events)
         body: dict[str, Any] = {
             'logGroupName': name,
             'logStreamName': log_stream_name,
@@ -371,21 +360,17 @@ class AmazonCloudWatchLogsToolSet:
         Returns ``{"queryId": ...}``. Pass the ``queryId`` to
         ``get_query_results`` to fetch the rows. Queries are asynchronous.
         """
-        if not query_string or not start_time or not end_time:
-            raise ValueError('query_string, start_time, and end_time are required')
+        require(query_string=query_string, start_time=start_time, end_time=end_time)
         if not log_group_names and not log_group_name:
             raise ValueError('log_group_names or log_group_name is required')
         body: dict[str, Any] = {
             'queryString': query_string,
             'startTime': start_time,
             'endTime': end_time,
+            **without_none(
+                {'logGroupNames': log_group_names, 'logGroupName': log_group_name, 'limit': limit}
+            ),
         }
-        if log_group_names is not None:
-            body['logGroupNames'] = log_group_names
-        if log_group_name is not None:
-            body['logGroupName'] = log_group_name
-        if limit is not None:
-            body['limit'] = limit
         return self._call('StartQuery', body)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -396,6 +381,5 @@ class AmazonCloudWatchLogsToolSet:
         "Running"|"Complete"|"Failed"|"Cancelled"|"Timeout"}``. Poll
         until ``status == "Complete"``.
         """
-        if not query_id:
-            raise ValueError('query_id is required')
+        require(query_id=query_id)
         return self._call('GetQueryResults', {'queryId': query_id})

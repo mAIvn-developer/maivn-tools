@@ -9,7 +9,7 @@ connector cannot place trades.
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 from maivn import toolify, toolset
 
@@ -18,30 +18,20 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import as_dict, dict_items, require, without_none
 
 # MARK: Helpers
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    """Return ``value`` as a ``dict`` mapping, or an empty dict otherwise."""
-    if isinstance(value, dict):
-        return cast('dict[str, Any]', value)
-    return {}
-
-
 def _results(payload: object) -> list[dict[str, Any]]:
     """Extract the Polygon ``results`` list of dict items from a payload."""
-    container = _as_dict(payload)
-    raw_items: object = container.get('results')
-    if not isinstance(raw_items, list):
-        return []
-    items: list[object] = cast('list[object]', raw_items)
-    return [cast('dict[str, Any]', item) for item in items if isinstance(item, dict)]
+    return dict_items(as_dict(payload).get('results'))
 
 
 def _next_url(payload: object) -> Any:
     """Return the Polygon ``next_url`` pagination token, if present."""
-    return _as_dict(payload).get('next_url')
+    return as_dict(payload).get('next_url')
 
 
 # MARK: ToolSet
@@ -75,8 +65,7 @@ class PolygonToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -113,13 +102,11 @@ class PolygonToolSet:
         """
         if limit < 1 or limit > 1000:
             raise ValueError('limit must be between 1 and 1000')
-        params: dict[str, Any] = {'active': str(active).lower(), 'limit': limit}
-        if ticker is not None:
-            params['ticker'] = ticker
-        if market is not None:
-            params['market'] = market
-        if cursor is not None:
-            params['cursor'] = cursor
+        params: dict[str, Any] = {
+            'active': str(active).lower(),
+            'limit': limit,
+            **without_none({'ticker': ticker, 'market': market, 'cursor': cursor}),
+        }
         payload: Any = self._client.get('/v3/reference/tickers', params=params).json()
         if raw:
             return payload
@@ -153,7 +140,7 @@ class PolygonToolSet:
         """
         if not ticker:
             raise ValueError('ticker must be a non-empty string')
-        return self._client.get(f'/v3/reference/tickers/{ticker}').json()
+        return self._client.get(f'/v3/reference/tickers/{segment(ticker)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_aggregates(
@@ -176,12 +163,11 @@ class PolygonToolSet:
         ``from_date``/``to_date`` are ``YYYY-MM-DD``. Returns Polygon's
         ``{"results": [...], "resultsCount": N}`` payload.
         """
-        if not ticker or not timespan or not from_date or not to_date:
-            raise ValueError('ticker, timespan, from_date, and to_date are required')
+        require(ticker=ticker, timespan=timespan, from_date=from_date, to_date=to_date)
         if limit < 1 or limit > 50_000:
             raise ValueError('limit must be between 1 and 50000')
         return self._client.get(
-            f'/v2/aggs/ticker/{ticker}/range/{multiplier}/{timespan}/{from_date}/{to_date}',
+            f'/v2/aggs/ticker/{segment(ticker)}/range/{segment(multiplier)}/{segment(timespan)}/{segment(from_date)}/{segment(to_date)}',
             params={
                 'adjusted': str(adjusted).lower(),
                 'sort': sort,
@@ -198,7 +184,7 @@ class PolygonToolSet:
         """
         if not ticker:
             raise ValueError('ticker must be a non-empty string')
-        return self._client.get(f'/v2/last/trade/{ticker}').json()
+        return self._client.get(f'/v2/last/trade/{segment(ticker)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_last_quote(self, ticker: str) -> dict[str, Any]:
@@ -209,7 +195,7 @@ class PolygonToolSet:
         """
         if not ticker:
             raise ValueError('ticker must be a non-empty string')
-        return self._client.get(f'/v2/last/nbbo/{ticker}').json()
+        return self._client.get(f'/v2/last/nbbo/{segment(ticker)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_daily_open_close(
@@ -227,7 +213,7 @@ class PolygonToolSet:
         if not ticker or not date:
             raise ValueError('ticker and date must be non-empty')
         return self._client.get(
-            f'/v1/open-close/{ticker}/{date}',
+            f'/v1/open-close/{segment(ticker)}/{segment(date)}',
             params={'adjusted': str(adjusted).lower()},
         ).json()
 
@@ -246,7 +232,7 @@ class PolygonToolSet:
         if not ticker:
             raise ValueError('ticker must be a non-empty string')
         return self._client.get(
-            f'/v2/aggs/ticker/{ticker}/prev',
+            f'/v2/aggs/ticker/{segment(ticker)}/prev',
             params={'adjusted': str(adjusted).lower()},
         ).json()
 
@@ -272,11 +258,11 @@ class PolygonToolSet:
         """
         if limit < 1 or limit > 1000:
             raise ValueError('limit must be between 1 and 1000')
-        params: dict[str, Any] = {'limit': limit, 'order': order}
-        if ticker is not None:
-            params['ticker'] = ticker
-        if published_utc_gte is not None:
-            params['published_utc.gte'] = published_utc_gte
+        params: dict[str, Any] = {
+            'limit': limit,
+            'order': order,
+            **without_none({'ticker': ticker, 'published_utc.gte': published_utc_gte}),
+        }
         payload: Any = self._client.get(
             '/v2/reference/news',
             params=params,
@@ -285,7 +271,7 @@ class PolygonToolSet:
             return payload
         summaries: list[dict[str, Any]] = []
         for index, item in enumerate(_results(payload), start=1):
-            publisher = _as_dict(item.get('publisher') or {})
+            publisher = as_dict(item.get('publisher') or {})
             summaries.append(
                 {
                     'article_ref': f'article_{index}',
@@ -341,11 +327,8 @@ class PolygonToolSet:
         params: dict[str, Any] = {
             'underlying_ticker': underlying_ticker,
             'limit': limit,
+            **without_none({'expiration_date': expiration_date, 'contract_type': contract_type}),
         }
-        if expiration_date is not None:
-            params['expiration_date'] = expiration_date
-        if contract_type is not None:
-            params['contract_type'] = contract_type
         payload: Any = self._client.get(
             '/v3/reference/options/contracts',
             params=params,

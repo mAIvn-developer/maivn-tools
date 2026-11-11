@@ -13,8 +13,10 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpTransport
+from ...runtime._paths import checked_segment, path_segments, segment
 from ._shared import GRAPH_API_URL, TokenSource, make_graph_client
 from .output_schemas import LIST_DRIVE_ITEMS_OUTPUT
+from ...runtime._payloads import without_none
 
 
 def _extract_item_id(candidate: Any) -> str:
@@ -163,7 +165,7 @@ class MicrosoftFilesToolSet:
         if not drive_root:
             raise ValueError('drive_root must be a non-empty string')
         self.connection = connection
-        self._drive_root = drive_root.strip('/')
+        self._drive_root = '/'.join(map(checked_segment, drive_root.strip('/').split('/')))
         self._client = make_graph_client(token, transport=transport, base_url=base_url)
 
     # MARK: - Tools
@@ -222,7 +224,7 @@ class MicrosoftFilesToolSet:
         if top < 1 or top > 1000:
             raise ValueError('top must be between 1 and 1000')
         payload = self._client.get(
-            self._drive_path(f"/root/search(q='{query}')"),
+            self._drive_path(f"/root/search(q='{segment(query.replace("'", "''"))}')"),
             params={'$top': top},
         ).json()
         if not include_metadata:
@@ -238,7 +240,7 @@ class MicrosoftFilesToolSet:
         ``include_ids=True``. Returns the full Graph driveItem resource.
         """
         item_id = _extract_item_id(item_id)
-        return self._client.get(self._drive_path(f'/items/{item_id}')).json()
+        return self._client.get(self._drive_path(f'/items/{segment(item_id)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def download_file(self, item_id: Any) -> dict[str, Any]:
@@ -249,7 +251,7 @@ class MicrosoftFilesToolSet:
         Use ``get_item`` first if you only need metadata.
         """
         item_id = _extract_item_id(item_id)
-        response = self._client.get(self._drive_path(f'/items/{item_id}/content'))
+        response = self._client.get(self._drive_path(f'/items/{segment(item_id)}/content'))
         return {
             'item_id': item_id,
             'content_base64': base64.b64encode(response.body).decode('ascii'),
@@ -284,7 +286,7 @@ class MicrosoftFilesToolSet:
                 'upload_small_file is limited to 4 MB; use a resumable session for larger files'
             )
         response = self._client.put(
-            self._drive_path(f'/items/{parent_id}:/{name}:/content'),
+            self._drive_path(f'/items/{segment(parent_id)}:/{segment(name)}:/content'),
             data=body,
             headers={'Content-Type': content_type},
         )
@@ -298,7 +300,7 @@ class MicrosoftFilesToolSet:
         calling.
         """
         item_id = _extract_item_id(item_id)
-        response = self._client.delete(self._drive_path(f'/items/{item_id}'))
+        response = self._client.delete(self._drive_path(f'/items/{segment(item_id)}'))
         return {'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -322,7 +324,7 @@ class MicrosoftFilesToolSet:
         if top < 1 or top > 1000:
             raise ValueError('top must be between 1 and 1000')
         payload = self._client.get(
-            self._drive_path(f'/items/{item_id}/children'),
+            self._drive_path(f'/items/{segment(item_id)}/children'),
             params={'$top': top},
         ).json()
         if not include_metadata:
@@ -341,7 +343,8 @@ class MicrosoftFilesToolSet:
         if not path:
             raise ValueError('path must be a non-empty string')
         clean = path.strip('/')
-        return self._client.get(self._drive_path(f'/root:/{clean}')).json()
+        encoded = path_segments(clean) if clean else ''
+        return self._client.get(self._drive_path(f'/root:/{encoded}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_folder(
@@ -361,7 +364,7 @@ class MicrosoftFilesToolSet:
         if conflict_behavior not in {'fail', 'replace', 'rename'}:
             raise ValueError('conflict_behavior must be fail, replace, or rename')
         return self._client.post(
-            self._drive_path(f'/items/{parent_id}/children'),
+            self._drive_path(f'/items/{segment(parent_id)}/children'),
             json={
                 'name': name,
                 'folder': {},
@@ -379,7 +382,7 @@ class MicrosoftFilesToolSet:
         if not new_name:
             raise ValueError('new_name must be non-empty')
         return self._client.patch(
-            self._drive_path(f'/items/{item_id}'),
+            self._drive_path(f'/items/{segment(item_id)}'),
             json={'name': new_name},
         ).json()
 
@@ -393,7 +396,7 @@ class MicrosoftFilesToolSet:
         item_id = _extract_item_id(item_id)
         if not patch:
             raise ValueError('patch must contain at least one field')
-        return self._client.patch(self._drive_path(f'/items/{item_id}'), json=patch).json()
+        return self._client.patch(self._drive_path(f'/items/{segment(item_id)}'), json=patch).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def move_item(self, item_id: Any, new_parent_id: str) -> dict[str, Any]:
@@ -405,7 +408,7 @@ class MicrosoftFilesToolSet:
         if not new_parent_id:
             raise ValueError('new_parent_id must be non-empty')
         return self._client.patch(
-            self._drive_path(f'/items/{item_id}'),
+            self._drive_path(f'/items/{segment(item_id)}'),
             json={'parentReference': {'id': new_parent_id}},
         ).json()
 
@@ -430,7 +433,7 @@ class MicrosoftFilesToolSet:
         if new_name is not None:
             payload['name'] = new_name
         response = self._client.post(
-            self._drive_path(f'/items/{item_id}/copy'),
+            self._drive_path(f'/items/{segment(item_id)}/copy'),
             json=payload or None,
         )
         return {'status': response.status, 'monitor_url': response.header('Location')}
@@ -453,7 +456,7 @@ class MicrosoftFilesToolSet:
         if conflict_behavior not in {'fail', 'replace', 'rename'}:
             raise ValueError('conflict_behavior must be fail, replace, or rename')
         return self._client.post(
-            self._drive_path(f'/items/{parent_id}:/{name}:/createUploadSession'),
+            self._drive_path(f'/items/{segment(parent_id)}:/{segment(name)}:/createUploadSession'),
             json={
                 'item': {'@microsoft.graph.conflictBehavior': conflict_behavior, 'name': name},
             },
@@ -469,7 +472,7 @@ class MicrosoftFilesToolSet:
         if top < 1 or top > 1000:
             raise ValueError('top must be between 1 and 1000')
         return self._client.get(
-            self._drive_path(f'/items/{item_id}/versions'),
+            self._drive_path(f'/items/{segment(item_id)}/versions'),
             params={'$top': top},
         ).json()
 
@@ -483,7 +486,9 @@ class MicrosoftFilesToolSet:
         if not version_id:
             raise ValueError('version_id must be non-empty')
         response = self._client.post(
-            self._drive_path(f'/items/{item_id}/versions/{version_id}/restoreVersion'),
+            self._drive_path(
+                f'/items/{segment(item_id)}/versions/{segment(version_id)}/restoreVersion'
+            ),
         )
         return {'restored': True, 'status': response.status}
 
@@ -496,7 +501,7 @@ class MicrosoftFilesToolSet:
         Accepts a raw item id or an item dict.
         """
         item_id = _extract_item_id(item_id)
-        return self._client.get(self._drive_path(f'/items/{item_id}/permissions')).json()
+        return self._client.get(self._drive_path(f'/items/{segment(item_id)}/permissions')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_share_link(
@@ -518,13 +523,13 @@ class MicrosoftFilesToolSet:
             raise ValueError('link_type must be view, edit, or embed')
         if scope not in {'anonymous', 'organization', 'users'}:
             raise ValueError('scope must be anonymous, organization, or users')
-        payload: dict[str, Any] = {'type': link_type, 'scope': scope}
-        if password is not None:
-            payload['password'] = password
-        if expiration_datetime is not None:
-            payload['expirationDateTime'] = expiration_datetime
+        payload: dict[str, Any] = {
+            'type': link_type,
+            'scope': scope,
+            **without_none({'password': password, 'expirationDateTime': expiration_datetime}),
+        }
         return self._client.post(
-            self._drive_path(f'/items/{item_id}/createLink'),
+            self._drive_path(f'/items/{segment(item_id)}/createLink'),
             json=payload,
         ).json()
 
@@ -556,7 +561,7 @@ class MicrosoftFilesToolSet:
         if message is not None:
             payload['message'] = message
         return self._client.post(
-            self._drive_path(f'/items/{item_id}/invite'),
+            self._drive_path(f'/items/{segment(item_id)}/invite'),
             json=payload,
         ).json()
 
@@ -569,7 +574,9 @@ class MicrosoftFilesToolSet:
         item_id = _extract_item_id(item_id)
         if not permission_id:
             raise ValueError('permission_id must be non-empty')
-        self._client.delete(self._drive_path(f'/items/{item_id}/permissions/{permission_id}'))
+        self._client.delete(
+            self._drive_path(f'/items/{segment(item_id)}/permissions/{segment(permission_id)}')
+        )
         return {'item_id': item_id, 'permission_id': permission_id, 'deleted': True}
 
     # MARK: - Drive metadata

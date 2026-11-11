@@ -21,6 +21,9 @@ from .output_schemas import (
     LIST_GROUPS_OUTPUT,
     LIST_USERS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
+from ...runtime._paths import segment
+from ...runtime._urls import require_https_base_url
 
 # Okta returns pagination links exclusively in the HTTP ``Link`` response
 # header, e.g. ``<https://org/api/v1/users?limit=200&after=...>; rel="next"``.
@@ -58,11 +61,10 @@ class OktaToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not org_url or not api_token:
-            raise ValueError('org_url and api_token are required')
+        require(org_url=org_url, api_token=api_token)
         self.connection = connection
         self._client = HttpClient(
-            base_url=org_url.rstrip('/'),
+            base_url=require_https_base_url(org_url, name='org_url').rstrip('/'),
             auth=ApiKeyAuth(api_token, header='Authorization', prefix='SSWS'),
             transport=transport,
             default_headers={
@@ -224,15 +226,10 @@ class OktaToolSet:
         """
         if limit < 1 or limit > 200:
             raise ValueError('limit must be between 1 and 200')
-        params: dict[str, Any] = {'limit': limit}
-        if q is not None:
-            params['q'] = q
-        if filter is not None:
-            params['filter'] = filter
-        if search is not None:
-            params['search'] = search
-        if after is not None:
-            params['after'] = after
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'q': q, 'filter': filter, 'search': search, 'after': after}),
+        }
         response = self._client.get('/api/v1/users', params=params)
         raw_users, wrapper = self._coerce_user_list(response.json())
         summaries = [
@@ -252,9 +249,8 @@ class OktaToolSet:
         ``credentials``, ``_links``). Use after list_users when you need
         the full profile.
         """
-        if not user_id:
-            raise ValueError('user_id is required')
-        return self._client.get(f'/api/v1/users/{user_id}').json()
+        require(user_id=user_id)
+        return self._client.get(f'/api/v1/users/{segment(user_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_user(
@@ -271,13 +267,11 @@ class OktaToolSet:
         ``email``, and ``login``. Returns the new user resource. Confirm
         the email and group assignments with the user before calling.
         """
-        if not profile:
-            raise ValueError('profile is required')
-        body: dict[str, Any] = {'profile': profile}
-        if credentials is not None:
-            body['credentials'] = credentials
-        if group_ids is not None:
-            body['groupIds'] = group_ids
+        require(profile=profile)
+        body: dict[str, Any] = {
+            'profile': profile,
+            **without_none({'credentials': credentials, 'groupIds': group_ids}),
+        }
         return self._client.post(
             '/api/v1/users',
             params={'activate': str(activate).lower()},
@@ -298,14 +292,10 @@ class OktaToolSet:
         changing identity fields.
         """
         resolved_id = self._resolve_user_id(user_id)
-        body: dict[str, Any] = {}
-        if profile is not None:
-            body['profile'] = profile
-        if credentials is not None:
-            body['credentials'] = credentials
+        body: dict[str, Any] = without_none({'profile': profile, 'credentials': credentials})
         if not body:
             raise ValueError('at least one update field is required')
-        return self._client.post(f'/api/v1/users/{resolved_id}', json=body).json()
+        return self._client.post(f'/api/v1/users/{segment(resolved_id)}', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def suspend_user(self, user_id: Any) -> dict[str, Any]:
@@ -315,7 +305,7 @@ class OktaToolSet:
         user. Returns ``{"status": ..., "suspended": True}``.
         """
         resolved_id = self._resolve_user_id(user_id)
-        response = self._client.post(f'/api/v1/users/{resolved_id}/lifecycle/suspend')
+        response = self._client.post(f'/api/v1/users/{segment(resolved_id)}/lifecycle/suspend')
         return {'status': response.status, 'suspended': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -325,7 +315,7 @@ class OktaToolSet:
         Returns ``{"status": ..., "unsuspended": True}``.
         """
         resolved_id = self._resolve_user_id(user_id)
-        response = self._client.post(f'/api/v1/users/{resolved_id}/lifecycle/unsuspend')
+        response = self._client.post(f'/api/v1/users/{segment(resolved_id)}/lifecycle/unsuspend')
         return {'status': response.status, 'unsuspended': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -338,7 +328,7 @@ class OktaToolSet:
         ``{"status": ..., "deactivated": True}``.
         """
         resolved_id = self._resolve_user_id(user_id)
-        response = self._client.post(f'/api/v1/users/{resolved_id}/lifecycle/deactivate')
+        response = self._client.post(f'/api/v1/users/{segment(resolved_id)}/lifecycle/deactivate')
         return {'status': response.status, 'deactivated': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -361,13 +351,10 @@ class OktaToolSet:
         """
         if limit < 1 or limit > 200:
             raise ValueError('limit must be between 1 and 200')
-        params: dict[str, Any] = {'limit': limit}
-        if q is not None:
-            params['q'] = q
-        if filter is not None:
-            params['filter'] = filter
-        if after is not None:
-            params['after'] = after
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'q': q, 'filter': filter, 'after': after}),
+        }
         response = self._client.get('/api/v1/groups', params=params)
         payload: Any = response.json()
         raw_groups: list[dict[str, Any]] = (
@@ -394,10 +381,11 @@ class OktaToolSet:
         Okta group id — call list_groups(include_ids=True) to get it.
         Returns ``{"status": ..., "assigned": True}``.
         """
-        if not group_id:
-            raise ValueError('group_id is required')
+        require(group_id=group_id)
         resolved_id = self._resolve_user_id(user_id)
-        response = self._client.put(f'/api/v1/groups/{group_id}/users/{resolved_id}')
+        response = self._client.put(
+            f'/api/v1/groups/{segment(group_id)}/users/{segment(resolved_id)}'
+        )
         return {'status': response.status, 'assigned': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -412,10 +400,11 @@ class OktaToolSet:
         Destructive — the user loses any access derived from that group.
         Returns ``{"status": ..., "removed": True}``.
         """
-        if not group_id:
-            raise ValueError('group_id is required')
+        require(group_id=group_id)
         resolved_id = self._resolve_user_id(user_id)
-        response = self._client.delete(f'/api/v1/groups/{group_id}/users/{resolved_id}')
+        response = self._client.delete(
+            f'/api/v1/groups/{segment(group_id)}/users/{segment(resolved_id)}'
+        )
         return {'status': response.status, 'removed': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -436,11 +425,7 @@ class OktaToolSet:
         """
         if limit < 1 or limit > 200:
             raise ValueError('limit must be between 1 and 200')
-        params: dict[str, Any] = {'limit': limit}
-        if q is not None:
-            params['q'] = q
-        if after is not None:
-            params['after'] = after
+        params: dict[str, Any] = {'limit': limit, **without_none({'q': q, 'after': after})}
         response = self._client.get('/api/v1/apps', params=params)
         payload: Any = response.json()
         raw_apps: list[dict[str, Any]] = (
@@ -461,9 +446,8 @@ class OktaToolSet:
         Returns the raw Okta factor list (each entry includes
         ``factorType``, ``provider``, ``status``).
         """
-        if not user_id:
-            raise ValueError('user_id is required')
-        return self._client.get(f'/api/v1/users/{user_id}/factors').json()
+        require(user_id=user_id)
+        return self._client.get(f'/api/v1/users/{segment(user_id)}/factors').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_system_logs(
@@ -482,14 +466,9 @@ class OktaToolSet:
         sign-ins, MFA failures, and admin changes. Pass ``since`` / ``until``
         as ISO-8601 timestamps and ``after`` for pagination.
         """
-        params: dict[str, Any] = {'limit': limit}
-        if since is not None:
-            params['since'] = since
-        if until is not None:
-            params['until'] = until
-        if filter is not None:
-            params['filter'] = filter
-        if after is not None:
-            params['after'] = after
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'since': since, 'until': until, 'filter': filter, 'after': after}),
+        }
         response = self._client.get('/api/v1/logs', params=params)
         return {'events': response.json(), 'next_after': self._next_after(response)}

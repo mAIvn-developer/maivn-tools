@@ -13,6 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import FORM_CONTENT_TYPE, form_body, require, without_none
+from ...runtime._urls import require_dns_label
 
 # MARK: Helpers
 
@@ -87,11 +90,10 @@ class ChargebeeToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not site or not api_key:
-            raise ValueError('site and api_key are required')
+        require(site=site, api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
-            base_url=f'https://{site}.chargebee.com',
+            base_url=f'https://{require_dns_label(site, name="site")}.chargebee.com',
             auth=BasicAuth(api_key, ''),
             transport=transport,
             default_headers={'Accept': 'application/json'},
@@ -100,6 +102,12 @@ class ChargebeeToolSet:
     @property
     def client(self) -> HttpClient:
         return self._client
+
+    def _form_post(self, path: str, fields: dict[str, Any]) -> dict[str, Any]:
+        # Chargebee takes POST fields as a form body; in the URL they would reach logs.
+        return self._client.post(
+            path, data=form_body(fields), headers={'Content-Type': FORM_CONTENT_TYPE}
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_customers(
@@ -119,13 +127,10 @@ class ChargebeeToolSet:
         """
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'limit': limit}
-        if offset is not None:
-            params['offset'] = offset
-        if first_name is not None:
-            params['first_name[is]'] = first_name
-        if email is not None:
-            params['email[is]'] = email
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'offset': offset, 'first_name[is]': first_name, 'email[is]': email}),
+        }
         payload: Any = self._client.get(
             '/api/v2/customers',
             params=params,
@@ -168,7 +173,7 @@ class ChargebeeToolSet:
         """Return one Chargebee customer by ID."""
         if not customer_id:
             raise ValueError('customer_id must be a non-empty string')
-        return self._client.get(f'/api/v2/customers/{customer_id}').json()
+        return self._client.get(f'/api/v2/customers/{segment(customer_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_customer(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -180,7 +185,7 @@ class ChargebeeToolSet:
         """
         if not params:
             raise ValueError('params must be non-empty')
-        return self._client.post('/api/v2/customers', params=params).json()
+        return self._form_post('/api/v2/customers', params)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_subscriptions(
@@ -200,11 +205,10 @@ class ChargebeeToolSet:
         """
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'limit': limit}
-        if status is not None:
-            params['status[is]'] = status
-        if customer_id is not None:
-            params['customer_id[is]'] = customer_id
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'status[is]': status, 'customer_id[is]': customer_id}),
+        }
         payload: Any = self._client.get('/api/v2/subscriptions', params=params).json()
         body: dict[str, Any] = cast(dict[str, Any], payload) if isinstance(payload, dict) else {}
         rows: list[Any] = body.get('list', [])
@@ -263,10 +267,9 @@ class ChargebeeToolSet:
         """
         if not customer_id or not params:
             raise ValueError('customer_id and params must be non-empty')
-        return self._client.post(
-            f'/api/v2/customers/{customer_id}/subscription_for_items',
-            params=params,
-        ).json()
+        return self._form_post(
+            f'/api/v2/customers/{segment(customer_id)}/subscription_for_items', params
+        )
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def cancel_subscription(
@@ -282,10 +285,10 @@ class ChargebeeToolSet:
         with the user before calling.
         """
         resolved = _coerce_id(subscription_id, keys=('subscription_id', 'id'))
-        return self._client.post(
-            f'/api/v2/subscriptions/{resolved}/cancel_for_items',
-            params={'end_of_term': str(end_of_term).lower()},
-        ).json()
+        return self._form_post(
+            f'/api/v2/subscriptions/{segment(resolved)}/cancel_for_items',
+            {'end_of_term': str(end_of_term).lower()},
+        )
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_invoices(
@@ -304,11 +307,10 @@ class ChargebeeToolSet:
         """
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'limit': limit}
-        if status is not None:
-            params['status[is]'] = status
-        if customer_id is not None:
-            params['customer_id[is]'] = customer_id
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'status[is]': status, 'customer_id[is]': customer_id}),
+        }
         payload: Any = self._client.get('/api/v2/invoices', params=params).json()
         body: dict[str, Any] = cast(dict[str, Any], payload) if isinstance(payload, dict) else {}
         rows: list[Any] = body.get('list', [])

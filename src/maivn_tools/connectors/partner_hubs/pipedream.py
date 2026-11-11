@@ -21,6 +21,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._urls import require_provider_url
 
 # MARK: - Constants
 
@@ -110,7 +112,9 @@ class PipedreamToolSet:
         if not resolved_id:
             raise ValueError('workflow_id must be a non-empty string')
         params = {'org_id': org_id} if org_id else None
-        data: dict[str, Any] = self._client.get(f'/workflows/{resolved_id}', params=params).json()
+        data: dict[str, Any] = self._client.get(
+            f'/workflows/{segment(resolved_id)}', params=params
+        ).json()
         return data
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -127,5 +131,6 @@ class PipedreamToolSet:
         """
         if not trigger_url:
             raise ValueError('trigger_url must be a non-empty string')
+        require_provider_url(trigger_url, name='trigger_url', host_suffixes=('.m.pipedream.net',))
         response = self._trigger_client.post(trigger_url, json=payload or {})
         return {'status': response.status, 'delivered': True}

@@ -12,6 +12,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require
+from ...runtime._summaries import format_amount
 
 # MARK: Constants
 
@@ -22,15 +25,8 @@ _API_PREFIX = '/connect/v3'
 
 
 def _format_amount(amount: Any, currency: Any) -> str:
-    """Format a Bill amount as ``"12.34 USD"``."""
-    if amount is None:
-        return ''
-    try:
-        amount_float = float(amount)
-    except (TypeError, ValueError):
-        return ''
-    code = str(currency or 'USD').upper()
-    return f'{amount_float:.2f} {code}'.strip()
+    """Format a Bill amount as ``"12.34 USD"``; Bill amounts default to USD."""
+    return format_amount(amount, currency or 'USD')
 
 
 # MARK: ToolSet
@@ -77,10 +73,8 @@ class BillToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
-        if not dev_key:
-            raise ValueError('dev_key is required')
+        require(api_key=api_key)
+        require(dev_key=dev_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -170,7 +164,7 @@ class BillToolSet:
         """Return one Bill vendor by ID."""
         if not vendor_id:
             raise ValueError('vendor_id must be a non-empty string')
-        return self._client.get(f'{_API_PREFIX}/vendors/{vendor_id}').json()
+        return self._client.get(f'{_API_PREFIX}/vendors/{segment(vendor_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_bills(

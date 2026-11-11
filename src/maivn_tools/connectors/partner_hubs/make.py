@@ -17,6 +17,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._urls import require_provider_url
 
 # MARK: - Helpers
 
@@ -205,7 +207,9 @@ class MakeToolSet:
         (``include_ids=True``).
         """
         resolved_id = _coerce_int_id(scenario_id, 'scenario_id', 'id')
-        scenario_payload: dict[str, Any] = self._client.get(f'/scenarios/{resolved_id}').json()
+        scenario_payload: dict[str, Any] = self._client.get(
+            f'/scenarios/{segment(resolved_id)}'
+        ).json()
         unwrapped: Any = scenario_payload.get('scenario', scenario_payload)
         if isinstance(unwrapped, dict):
             return cast('dict[str, Any]', unwrapped)
@@ -236,7 +240,7 @@ class MakeToolSet:
             raise ValueError('limit must be between 1 and 1000')
         resolved_id = _coerce_int_id(scenario_id, 'scenario_id', 'id')
         payload: dict[str, Any] = self._client.get(
-            f'/scenarios/{resolved_id}/logs',
+            f'/scenarios/{segment(resolved_id)}/logs',
             params={'pg[limit]': limit, 'pg[offset]': offset},
         ).json()
         if raw:
@@ -265,5 +269,8 @@ class MakeToolSet:
         """
         if not webhook_url:
             raise ValueError('webhook_url must be a non-empty string')
+        require_provider_url(
+            webhook_url, name='webhook_url', host_suffixes=('.make.com', '.integromat.com')
+        )
         response = self._webhook_client.post(webhook_url, json=payload or {})
         return {'status': response.status, 'delivered': True}

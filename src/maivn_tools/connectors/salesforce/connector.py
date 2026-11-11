@@ -23,11 +23,13 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     DELETE_RECORD_OUTPUT,
     SOQL_QUERY_OUTPUT,
     UPDATE_RECORD_OUTPUT,
 )
+from ...runtime._payloads import require
 
 TokenSource = OAuth2TokenProvider | OAuth2Token | str
 
@@ -95,13 +97,11 @@ class SalesforceToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not instance_url:
-            raise ValueError('instance_url is required')
-        if not api_version:
-            raise ValueError('api_version is required')
+        require(instance_url=instance_url)
+        require(api_version=api_version)
         provider = _normalize_token_provider(token)
         self.connection = connection
-        self._api_version = api_version
+        self._api_version = segment(api_version)
         self._client = HttpClient(
             base_url=instance_url.rstrip('/'),
             auth=OAuth2BearerAuth(provider),
@@ -132,7 +132,7 @@ class SalesforceToolSet:
         learn which columns are queryable before writing SOQL.
         """
         _check_object_name(object_name)
-        return self._client.get(f'{self._base()}/sobjects/{object_name}/describe').json()
+        return self._client.get(f'{self._base()}/sobjects/{segment(object_name)}/describe').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(SOQL_QUERY_OUTPUT)
@@ -189,7 +189,7 @@ class SalesforceToolSet:
         if fields is not None:
             params = {'fields': ','.join(fields)}
         return self._client.get(
-            f'{self._base()}/sobjects/{object_name}/{resolved}',
+            f'{self._base()}/sobjects/{segment(object_name)}/{segment(resolved)}',
             params=params,
         ).json()
 
@@ -203,7 +203,7 @@ class SalesforceToolSet:
         if not fields:
             raise ValueError('fields must be a non-empty dict')
         return self._client.post(
-            f'{self._base()}/sobjects/{object_name}',
+            f'{self._base()}/sobjects/{segment(object_name)}',
             json=fields,
         ).json()
 
@@ -225,7 +225,7 @@ class SalesforceToolSet:
         if not fields:
             raise ValueError('fields must be a non-empty dict')
         response = self._client.patch(
-            f'{self._base()}/sobjects/{object_name}/{resolved}',
+            f'{self._base()}/sobjects/{segment(object_name)}/{segment(resolved)}',
             json=fields,
         )
         return {'updated': True, 'id': resolved, 'status': response.status}
@@ -241,7 +241,9 @@ class SalesforceToolSet:
         """
         _check_object_name(object_name)
         resolved = self._extract_record_id(record_id)
-        response = self._client.delete(f'{self._base()}/sobjects/{object_name}/{resolved}')
+        response = self._client.delete(
+            f'{self._base()}/sobjects/{segment(object_name)}/{segment(resolved)}'
+        )
         return {'deleted': True, 'id': resolved, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -258,7 +260,7 @@ class SalesforceToolSet:
         if not external_value or not fields:
             raise ValueError('external_value and fields must be non-empty')
         return self._client.patch(
-            f'{self._base()}/sobjects/{object_name}/{external_field}/{external_value}',
+            f'{self._base()}/sobjects/{segment(object_name)}/{segment(external_field)}/{segment(external_value)}',
             json=fields,
         ).json()
 
@@ -345,7 +347,7 @@ class SalesforceToolSet:
         """Return one report definition by ID."""
         if not report_id:
             raise ValueError('report_id must be a non-empty string')
-        return self._client.get(f'{self._base()}/analytics/reports/{report_id}').json()
+        return self._client.get(f'{self._base()}/analytics/reports/{segment(report_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def run_report(
@@ -358,7 +360,7 @@ class SalesforceToolSet:
         if not report_id:
             raise ValueError('report_id must be a non-empty string')
         return self._client.get(
-            f'{self._base()}/analytics/reports/{report_id}',
+            f'{self._base()}/analytics/reports/{segment(report_id)}',
             params={'includeDetails': str(include_details).lower()},
         ).json()
 

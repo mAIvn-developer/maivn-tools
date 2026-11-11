@@ -13,6 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._summaries import format_money_object
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # Brex's current canonical production base URL. The legacy
 # ``platform.brexapis.com`` alias still resolves but is on a deprecation path;
@@ -20,22 +23,6 @@ from ...runtime.http import HttpClient, HttpTransport
 DEFAULT_BASE_URL = 'https://api.brex.com'
 
 # MARK: Helpers
-
-
-def _format_money(money: Any) -> str:
-    """Format a Brex ``Money`` object as ``"12.34 USD"``."""
-    if not isinstance(money, dict):
-        return ''
-    money_dict = cast('dict[str, Any]', money)
-    amount: Any = money_dict.get('amount')
-    if amount is None:
-        return ''
-    currency: Any = money_dict.get('currency') or ''
-    try:
-        amount_int = int(str(amount))
-    except (TypeError, ValueError):
-        return ''
-    return f'{amount_int / 100:.2f} {currency}'.strip()
 
 
 def _coerce_id(candidate: Any) -> str:
@@ -115,8 +102,7 @@ class BrexToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -160,11 +146,10 @@ class BrexToolSet:
         """
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'limit': limit}
-        if cursor is not None:
-            params['cursor'] = cursor
-        if account_id is not None:
-            params['account_id'] = account_id
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'cursor': cursor, 'account_id': account_id}),
+        }
         payload: Any = self._client.get(
             '/v2/transactions/card/primary',
             params=params,
@@ -178,7 +163,7 @@ class BrexToolSet:
             summary: dict[str, Any] = {
                 'transaction_ref': f'transaction_{index}',
                 'description': txn_dict.get('description', ''),
-                'amount': _format_money(txn_dict.get('amount')),
+                'amount': format_money_object(txn_dict.get('amount')),
                 'type': txn_dict.get('type', ''),
                 'initiated_at': txn_dict.get('initiated_at_date'),
                 'posted_at': txn_dict.get('posted_at_date'),
@@ -228,7 +213,7 @@ class BrexToolSet:
             summary: dict[str, Any] = {
                 'expense_ref': f'expense_{index}',
                 'merchant': merchant.get('raw_descriptor', ''),
-                'amount': _format_money(expense_dict.get('original_amount')),
+                'amount': format_money_object(expense_dict.get('original_amount')),
                 'status': expense_dict.get('status', ''),
                 'category': expense_dict.get('category', ''),
                 'memo': expense_dict.get('memo', ''),
@@ -248,7 +233,7 @@ class BrexToolSet:
         """Return one Brex expense by ID."""
         if not expense_id:
             raise ValueError('expense_id must be a non-empty string')
-        return self._client.get(f'/v1/expenses/{expense_id}').json()
+        return self._client.get(f'/v1/expenses/{segment(expense_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_expense(self, expense_id: Any, fields: dict[str, Any]) -> dict[str, Any]:
@@ -261,7 +246,7 @@ class BrexToolSet:
         if not fields:
             raise ValueError('fields must be non-empty')
         return self._client.put(
-            f'/v1/expenses/card/{resolved}',
+            f'/v1/expenses/card/{segment(resolved)}',
             json=fields,
         ).json()
 
@@ -299,7 +284,7 @@ class BrexToolSet:
                 'card_type': card_dict.get('card_type', ''),
                 'status': card_dict.get('status', ''),
                 'owner_name': owner.get('name', ''),
-                'limit': _format_money(card_dict.get('limit')),
+                'limit': format_money_object(card_dict.get('limit')),
             }
             if include_ids:
                 summary['card_id'] = card_dict.get('id', '')
@@ -324,7 +309,7 @@ class BrexToolSet:
         (with ``include_ids=True``).
         """
         resolved = _coerce_id(card_id)
-        response = self._client.post(f'/v2/cards/{resolved}/terminate')
+        response = self._client.post(f'/v2/cards/{segment(resolved)}/terminate')
         return {'id': resolved, 'terminated': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

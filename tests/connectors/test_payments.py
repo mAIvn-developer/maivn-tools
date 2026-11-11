@@ -4,6 +4,7 @@ from __future__ import annotations
 import json as _json
 from collections.abc import Callable
 from typing import cast
+from urllib.parse import parse_qs
 
 import pytest
 from maivn import toolify_options as get_toolify_options
@@ -70,7 +71,8 @@ def test_stripe() -> None:
     connector.list_prices(product='p_1')
     assert transport.requests[0].headers['Stripe-Version'] == '2024-04-10'
     assert transport.requests[0].headers['Authorization'] == 'Bearer sk_test_xxx'
-    assert transport.requests[6].params['items[0][price]'] == 'p_1'
+    # U06-D8: Stripe POST fields travel in a form body.
+    assert parse_qs((transport.requests[6].data or b'').decode())['items[0][price]'] == ['p_1']
     assert transport.requests[11].headers['Idempotency-Key'] == 'k1'
     with pytest.raises(ValueError):
         StripeToolSet(api_key='')
@@ -762,7 +764,7 @@ def test_stripe_refund_charge_marks_destructive_and_accepts_dict() -> None:
     transport.enqueue(json_response({'id': 're_1', 'amount': 500}))
     assert _is_destructive(connector.refund_charge)
     connector.refund_charge(charge={'id': 'ch_42'}, amount=500)
-    assert transport.requests[0].params['charge'] == 'ch_42'
+    assert parse_qs((transport.requests[0].data or b'').decode())['charge'] == ['ch_42']
 
 
 def test_stripe_cancel_subscription_destructive_and_accepts_summary_dict() -> None:

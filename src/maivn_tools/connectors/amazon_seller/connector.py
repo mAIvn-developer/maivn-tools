@@ -19,7 +19,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_ORDERS_OUTPUT
+from ...runtime._payloads import require, without_none
 
 # MARK: ToolSet
 
@@ -49,8 +51,7 @@ class AmazonSellerToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=region_endpoint.rstrip('/'),
@@ -156,7 +157,7 @@ class AmazonSellerToolSet:
         """
         if not order_id:
             raise ValueError('order_id must be a non-empty string')
-        return self._client.get(f'/orders/v0/orders/{order_id}').json()
+        return self._client.get(f'/orders/v0/orders/{segment(order_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_order_items(self, order_id: str) -> dict[str, Any]:
@@ -168,7 +169,7 @@ class AmazonSellerToolSet:
         if not order_id:
             raise ValueError('order_id must be a non-empty string')
         return self._client.get(
-            f'/orders/v0/orders/{order_id}/orderItems',
+            f'/orders/v0/orders/{segment(order_id)}/orderItems',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -228,7 +229,7 @@ class AmazonSellerToolSet:
         if included_data is not None:
             params['includedData'] = ','.join(included_data)
         return self._client.get(
-            f'/catalog/2022-04-01/items/{asin}',
+            f'/catalog/2022-04-01/items/{segment(asin)}',
             params=params,
         ).json()
 
@@ -285,11 +286,8 @@ class AmazonSellerToolSet:
         body: dict[str, Any] = {
             'reportType': report_type,
             'marketplaceIds': marketplace_ids,
+            **without_none({'dataStartTime': data_start_time, 'dataEndTime': data_end_time}),
         }
-        if data_start_time is not None:
-            body['dataStartTime'] = data_start_time
-        if data_end_time is not None:
-            body['dataEndTime'] = data_end_time
         return self._client.post('/reports/2021-06-30/reports', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -301,4 +299,4 @@ class AmazonSellerToolSet:
         """
         if not report_id:
             raise ValueError('report_id must be a non-empty string')
-        return self._client.get(f'/reports/2021-06-30/reports/{report_id}').json()
+        return self._client.get(f'/reports/2021-06-30/reports/{segment(report_id)}').json()

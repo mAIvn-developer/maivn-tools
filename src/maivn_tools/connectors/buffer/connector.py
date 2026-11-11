@@ -27,6 +27,7 @@ from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
 from .output_schemas import LIST_UPDATES_OUTPUT
+from ...runtime._payloads import require, without_none
 
 # Buffer's current public API is a single unversioned GraphQL endpoint.
 _API_BASE_URL = 'https://api.buffer.com'
@@ -213,8 +214,7 @@ class BufferToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._endpoint = base_url.rstrip('/')
         self._client = HttpClient(
@@ -313,8 +313,7 @@ class BufferToolSet:
         include_metadata: bool,
         include_ids: bool,
     ) -> dict[str, Any]:
-        if not profile_id:
-            raise ValueError('profile_id is required')
+        require(profile_id=profile_id)
         variables: dict[str, Any] = {
             'channelId': profile_id,
             'status': status,
@@ -377,8 +376,7 @@ class BufferToolSet:
         Returns the GraphQL ``channel`` resource. Use after
         ``list_profiles`` when you want metadata for one specific channel.
         """
-        if not profile_id:
-            raise ValueError('profile_id is required')
+        require(profile_id=profile_id)
         return self._execute(_CHANNEL_QUERY, {'id': profile_id})
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -442,8 +440,7 @@ class BufferToolSet:
 
         Returns the GraphQL ``post`` resource.
         """
-        if not update_id:
-            raise ValueError('update_id is required')
+        require(update_id=update_id)
         return self._execute(_POST_QUERY, {'id': update_id})
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -464,17 +461,13 @@ class BufferToolSet:
         ``now=True`` to share immediately, or ``scheduled_at`` (Unix seconds)
         to schedule.
         """
-        if not profile_ids or not text:
-            raise ValueError('profile_ids and text are required')
+        require(profile_ids=profile_ids, text=text)
         post_input: dict[str, Any] = {
             'channelIds': list(profile_ids),
             'text': text,
             'shorten': shorten,
+            **without_none({'media': media, 'scheduledAt': scheduled_at}),
         }
-        if media is not None:
-            post_input['media'] = media
-        if scheduled_at is not None:
-            post_input['scheduledAt'] = scheduled_at
         if now:
             post_input['now'] = True
         if top:
@@ -496,13 +489,10 @@ class BufferToolSet:
         from ``list_pending_updates`` (looks up ``update_id`` / ``id``).
         """
         update_id = self._select_update_id(update)
-        post_input: dict[str, Any] = {'id': update_id}
-        if text is not None:
-            post_input['text'] = text
-        if scheduled_at is not None:
-            post_input['scheduledAt'] = scheduled_at
-        if media is not None:
-            post_input['media'] = media
+        post_input: dict[str, Any] = {
+            'id': update_id,
+            **without_none({'text': text, 'scheduledAt': scheduled_at, 'media': media}),
+        }
         if len(post_input) == 1:
             raise ValueError('at least one of text/scheduled_at/media is required')
         return self._execute(_UPDATE_POST_MUTATION, {'input': post_input})
@@ -544,8 +534,7 @@ class BufferToolSet:
         the Buffer event type (``mention``, ``retweet``, ``like``, etc.).
         Pass ``after`` (an ``endCursor``) to page.
         """
-        if not update_id:
-            raise ValueError('update_id is required')
+        require(update_id=update_id)
         variables: dict[str, Any] = {
             'id': update_id,
             'event': event,

@@ -14,6 +14,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require
 
 # MARK: Constants
 
@@ -85,8 +87,7 @@ class ElevenLabsToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -120,7 +121,7 @@ class ElevenLabsToolSet:
         if voice_settings is not None:
             body['voice_settings'] = voice_settings
         response = self._client.post(
-            f'/v1/text-to-speech/{voice_id}',
+            f'/v1/text-to-speech/{segment(voice_id)}',
             params={'output_format': output_format},
             json=body,
         )
@@ -216,7 +217,7 @@ class ElevenLabsToolSet:
         """
         if not voice_id:
             raise ValueError('voice_id must be a non-empty string')
-        return self._client.get(f'/v1/voices/{voice_id}').json()
+        return self._client.get(f'/v1/voices/{segment(voice_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_models(

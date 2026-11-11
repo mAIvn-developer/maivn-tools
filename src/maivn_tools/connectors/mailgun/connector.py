@@ -14,7 +14,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_DOMAINS_OUTPUT, LIST_MAILING_LISTS_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='mailgun')
@@ -42,8 +44,7 @@ class MailgunToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._default_domain = domain
         self._client = HttpClient(
@@ -131,25 +132,23 @@ class MailgunToolSet:
             'from': from_address,
             'to': to if isinstance(to, list) else [to],
             'subject': subject,
+            **without_none(
+                {
+                    'text': text,
+                    'html': html,
+                    'cc': cc,
+                    'bcc': bcc,
+                    'o:tag': tag,
+                    'template': template,
+                }
+            ),
         }
-        if text is not None:
-            params['text'] = text
-        if html is not None:
-            params['html'] = html
-        if cc is not None:
-            params['cc'] = cc
-        if bcc is not None:
-            params['bcc'] = bcc
-        if tag is not None:
-            params['o:tag'] = tag
-        if template is not None:
-            params['template'] = template
         if template_variables is not None:
             params['h:X-Mailgun-Variables'] = _json.dumps(template_variables)
         if delivery_time is not None:
             params['o:deliverytime'] = delivery_time
         return self._client.post(
-            f'/v3/{self._domain(domain)}/messages',
+            f'/v3/{segment(self._domain(domain))}/messages',
             params=params,
         ).json()
 
@@ -217,7 +216,7 @@ class MailgunToolSet:
         """Permanently delete a domain. Destructive — confirm with the user first."""
         if not domain_name:
             raise ValueError('domain_name must be a non-empty string')
-        return self._client.delete(f'/v4/domains/{domain_name}').json()
+        return self._client.delete(f'/v4/domains/{segment(domain_name)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_events(
@@ -235,15 +234,12 @@ class MailgunToolSet:
         ``bounced``, ``complained``). Returns the raw Mailgun events
         payload with pagination links.
         """
-        params: dict[str, Any] = {'limit': limit}
-        if event is not None:
-            params['event'] = event
-        if begin is not None:
-            params['begin'] = begin
-        if end is not None:
-            params['end'] = end
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'event': event, 'begin': begin, 'end': end}),
+        }
         return self._client.get(
-            f'/v3/{self._domain(domain)}/events',
+            f'/v3/{segment(self._domain(domain))}/events',
             params=params,
         ).json()
 
@@ -260,7 +256,7 @@ class MailgunToolSet:
         ``code``, ``error``, ``created_at``.
         """
         return self._client.get(
-            f'/v3/{self._domain(domain)}/bounces',
+            f'/v3/{segment(self._domain(domain))}/bounces',
             params={'limit': limit},
         ).json()
 
@@ -278,7 +274,7 @@ class MailgunToolSet:
         if not address:
             raise ValueError('address must be a non-empty string')
         return self._client.delete(
-            f'/v3/{self._domain(domain)}/bounces/{address}',
+            f'/v3/{segment(self._domain(domain))}/bounces/{segment(address)}',
         ).json()
 
     # MARK: - Mailing lists
@@ -328,11 +324,11 @@ class MailgunToolSet:
         """
         if not address:
             raise ValueError('address must be a non-empty string')
-        params: dict[str, Any] = {'address': address, 'access_level': access_level}
-        if name is not None:
-            params['name'] = name
-        if description is not None:
-            params['description'] = description
+        params: dict[str, Any] = {
+            'address': address,
+            'access_level': access_level,
+            **without_none({'name': name, 'description': description}),
+        }
         return self._client.post('/v3/lists', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -360,6 +356,6 @@ class MailgunToolSet:
         if name is not None:
             params['name'] = name
         return self._client.post(
-            f'/v3/lists/{list_address}/members',
+            f'/v3/lists/{segment(list_address)}/members',
             params=params,
         ).json()

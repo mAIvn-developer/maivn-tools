@@ -134,7 +134,7 @@ def test_imap_search_returns_raw_uids_when_metadata_disabled() -> None:
     connector = IMAPToolSet(client_factory=_imap_factory(fake))
     result = connector.search_messages(criteria='ALL', limit=2, include_metadata=False)
     assert result == {'mailbox': 'INBOX', 'uids': [1, 2]}
-    assert fake.selected == ('INBOX', True)
+    assert fake.selected == ('"INBOX"', True)
 
 
 def test_imap_search_returns_summaries_by_default() -> None:
@@ -459,12 +459,12 @@ def test_imap_copy_and_move_message() -> None:
     fake = FakeImapClient()
     connector = IMAPToolSet(client_factory=_imap_factory(fake))
     connector.copy_message(uid=1, destination='Archive')
-    assert fake.copy_args == ('1', 'Archive')
+    assert fake.copy_args == ('1', '"Archive"')
 
     fake2 = FakeImapClient()
     connector2 = IMAPToolSet(client_factory=_imap_factory(fake2))
     connector2.move_message(uid=2, destination='Archive')
-    assert fake2.copy_args == ('2', 'Archive')
+    assert fake2.copy_args == ('2', '"Archive"')
     assert fake2.expunged is True
     assert any(call[1] == '+FLAGS' for call in fake2.store_calls)
 
@@ -474,7 +474,7 @@ def test_imap_append_message_writes_payload() -> None:
     connector = IMAPToolSet(client_factory=_imap_factory(fake))
     info = connector.append_message('INBOX', b'raw', flags=[r'\Seen'])
     assert fake.append_args is not None
-    assert fake.append_args[0] == 'INBOX'
+    assert fake.append_args[0] == '"INBOX"'
     assert fake.append_args[3] == b'raw'
     assert info['bytes'] == 3
 
@@ -492,9 +492,9 @@ def test_imap_create_rename_delete_mailbox() -> None:
     connector.create_mailbox('Project')
     connector.rename_mailbox('Project', 'Project-Archive')
     connector.delete_mailbox('Project-Archive')
-    assert fake.created == ['Project']
-    assert fake.renamed == ('Project', 'Project-Archive')
-    assert fake.deleted == ['Project-Archive']
+    assert fake.created == ['"Project"']
+    assert fake.renamed == ('"Project"', '"Project-Archive"')
+    assert fake.deleted == ['"Project-Archive"']
 
 
 def test_imap_create_mailbox_rejects_empty_name() -> None:
@@ -509,8 +509,8 @@ def test_imap_subscribe_unsubscribe() -> None:
     connector = IMAPToolSet(client_factory=_imap_factory(fake))
     connector.subscribe_mailbox('News')
     connector.unsubscribe_mailbox('News')
-    assert fake.subscribed == ['News']
-    assert fake.unsubscribed == ['News']
+    assert fake.subscribed == ['"News"']
+    assert fake.unsubscribed == ['"News"']
 
 
 def test_imap_delete_message_and_expunge() -> None:
@@ -523,7 +523,7 @@ def test_imap_delete_message_and_expunge() -> None:
     fake2 = FakeImapClient()
     connector2 = IMAPToolSet(client_factory=_imap_factory(fake2))
     connector2.expunge(mailbox='Trash')
-    assert fake2.selected == ('Trash', False)
+    assert fake2.selected == ('"Trash"', False)
     assert fake2.expunged is True
 
 

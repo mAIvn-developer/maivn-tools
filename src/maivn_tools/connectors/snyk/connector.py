@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 from maivn import tool_output, toolify, toolset
 
@@ -13,11 +13,13 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_ISSUES_OUTPUT,
     LIST_ORGANIZATIONS_OUTPUT,
     LIST_PROJECTS_OUTPUT,
 )
+from ...runtime._payloads import as_dict, dict_items, require
 
 # Currently recommended GA REST API date version (see docs.snyk.io REST API docs).
 _API_VERSION = '2024-10-15'
@@ -53,8 +55,7 @@ class SnykToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_token:
-            raise ValueError('api_token is required')
+        require(api_token=api_token)
         self.connection = connection
         self._rest_version = version
         self._client = HttpClient(
@@ -73,13 +74,9 @@ class SnykToolSet:
 
     # MARK: - Summary helpers
 
-    @staticmethod
-    def _as_mapping(value: object) -> dict[str, Any]:
-        return cast('dict[str, Any]', value) if isinstance(value, dict) else {}
-
     @classmethod
     def _attrs(cls, entry: dict[str, Any]) -> dict[str, Any]:
-        return cls._as_mapping(entry.get('attributes'))
+        return as_dict(entry.get('attributes'))
 
     @classmethod
     def _org_summary(
@@ -169,12 +166,8 @@ class SnykToolSet:
         if starting_after is not None:
             params['starting_after'] = starting_after
         payload: object = self._client.get('/rest/orgs', params=params).json()
-        mapping = self._as_mapping(payload)
-        raw_orgs: list[dict[str, Any]] = []
-        data_field: object = mapping.get('data', [])
-        if isinstance(data_field, list):
-            items = cast('list[object]', data_field)
-            raw_orgs = [cast('dict[str, Any]', o) for o in items if isinstance(o, dict)]
+        mapping = as_dict(payload)
+        raw_orgs = dict_items(mapping.get('data', []))
         summaries = [
             self._org_summary(org, index=index, include_ids=include_ids)
             for index, org in enumerate(raw_orgs, start=1)
@@ -200,8 +193,7 @@ class SnykToolSet:
         ``origin``, ``type``, ``target_reference``, ``status``. Raw
         ``project_id`` is omitted by default.
         """
-        if not org_id:
-            raise ValueError('org_id is required')
+        require(org_id=org_id)
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
         params: dict[str, Any] = {
@@ -210,13 +202,11 @@ class SnykToolSet:
         }
         if starting_after is not None:
             params['starting_after'] = starting_after
-        payload: object = self._client.get(f'/rest/orgs/{org_id}/projects', params=params).json()
-        mapping = self._as_mapping(payload)
-        raw_projects: list[dict[str, Any]] = []
-        data_field: object = mapping.get('data', [])
-        if isinstance(data_field, list):
-            items = cast('list[object]', data_field)
-            raw_projects = [cast('dict[str, Any]', p) for p in items if isinstance(p, dict)]
+        payload: object = self._client.get(
+            f'/rest/orgs/{segment(org_id)}/projects', params=params
+        ).json()
+        mapping = as_dict(payload)
+        raw_projects = dict_items(mapping.get('data', []))
         summaries = [
             self._project_summary(project, index=index, include_ids=include_ids)
             for index, project in enumerate(raw_projects, start=1)
@@ -237,10 +227,9 @@ class SnykToolSet:
 
         Returns the raw project resource (``id``, ``attributes`` block).
         """
-        if not org_id or not project_id:
-            raise ValueError('org_id and project_id are required')
+        require(org_id=org_id, project_id=project_id)
         result: dict[str, Any] = self._client.get(
-            f'/rest/orgs/{org_id}/projects/{project_id}',
+            f'/rest/orgs/{segment(org_id)}/projects/{segment(project_id)}',
             params={'version': self._rest_version},
         ).json()
         return result
@@ -265,8 +254,7 @@ class SnykToolSet:
         ``vuln_id``/``key`` are omitted by default — set
         ``include_ids=True`` when you need them for downstream actions.
         """
-        if not org_id or not project_id:
-            raise ValueError('org_id and project_id are required')
+        require(org_id=org_id, project_id=project_id)
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
         # Snyk exposes no project-scoped issues path; issues are listed at the
@@ -282,15 +270,11 @@ class SnykToolSet:
         if status is not None:
             params['status'] = ','.join(status)
         payload: object = self._client.get(
-            f'/rest/orgs/{org_id}/issues',
+            f'/rest/orgs/{segment(org_id)}/issues',
             params=params,
         ).json()
-        mapping = self._as_mapping(payload)
-        raw_issues: list[dict[str, Any]] = []
-        data_field: object = mapping.get('data', [])
-        if isinstance(data_field, list):
-            items = cast('list[object]', data_field)
-            raw_issues = [cast('dict[str, Any]', i) for i in items if isinstance(i, dict)]
+        mapping = as_dict(payload)
+        raw_issues = dict_items(mapping.get('data', []))
         summaries = [
             self._issue_summary(issue, index=index, include_ids=include_ids)
             for index, issue in enumerate(raw_issues, start=1)
@@ -318,10 +302,9 @@ class SnykToolSet:
         Returns the raw v1 aggregated-issues payload — issues grouped by
         package/vuln id. Useful when triaging dependency vulns.
         """
-        if not org_id or not project_id:
-            raise ValueError('org_id and project_id are required')
+        require(org_id=org_id, project_id=project_id)
         result: dict[str, Any] = self._client.post(
-            f'/v1/org/{org_id}/project/{project_id}/aggregated-issues',
+            f'/v1/org/{segment(org_id)}/project/{segment(project_id)}/aggregated-issues',
             json={'filters': filters or {}},
         ).json()
         return result
@@ -338,10 +321,9 @@ class SnykToolSet:
         Returns the v1 test response. Use after dependency updates to
         confirm vulns are resolved.
         """
-        if not org_id or not project_id:
-            raise ValueError('org_id and project_id are required')
+        require(org_id=org_id, project_id=project_id)
         result: dict[str, Any] = self._client.post(
-            f'/v1/org/{org_id}/project/{project_id}/test'
+            f'/v1/org/{segment(org_id)}/project/{segment(project_id)}/test'
         ).json()
         return result
 
@@ -357,10 +339,9 @@ class SnykToolSet:
         Destructive — the project stops receiving new scans. Confirm
         with the user before calling.
         """
-        if not org_id or not project_id:
-            raise ValueError('org_id and project_id are required')
+        require(org_id=org_id, project_id=project_id)
         result: dict[str, Any] = self._client.post(
-            f'/v1/org/{org_id}/project/{project_id}/deactivate'
+            f'/v1/org/{segment(org_id)}/project/{segment(project_id)}/deactivate'
         ).json()
         return result
 
@@ -378,13 +359,12 @@ class SnykToolSet:
         Returns the raw v1 payload. Useful for SCA reporting and
         producing a flat dependency list across one or more projects.
         """
-        if not org_id:
-            raise ValueError('org_id is required')
+        require(org_id=org_id)
         body: dict[str, Any] = {}
         if project_id is not None:
             body['filters'] = {'projects': [project_id]}
         result: dict[str, Any] = self._client.post(
-            f'/v1/org/{org_id}/dependencies',
+            f'/v1/org/{segment(org_id)}/dependencies',
             params={'page': page, 'perPage': per_page},
             json=body,
         ).json()

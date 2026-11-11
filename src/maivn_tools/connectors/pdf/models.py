@@ -84,6 +84,14 @@ class PDFBlockPosition(TypedDict):
     block_id: NotRequired[str]
 
 
+class PDFBlockPlacement(TypedDict):
+    """One ``put_block`` placement inside a ``put_blocks`` batch."""
+
+    block_id: str
+    block: PDFBlock
+    position: PDFBlockPosition
+
+
 class PDFOneShotBlock(TypedDict):
     block_id: str
     type: Literal[

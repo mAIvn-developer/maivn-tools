@@ -8,11 +8,23 @@ import base64
 import hashlib
 import math
 import os
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Literal, cast
 
 from maivn import tool_output, toolify, toolset
 from maivn.artifact_images import resolve_artifact_image
+from maivn._internal.inspection import (
+    InspectionCall,
+    InspectionSource,
+    OfflineReviewComposition,
+    admitted_hints,
+    digest,
+    freeze,
+    inspection_worker,
+    inspection_call_seal,
+    presentation_owner,
+    thaw,
+)
 from maivn_contracts.artifacts import GeneratedFile, OrdinaryArtifactRef, PrivateArtifactRef
 from pydantic import TypeAdapter
 
@@ -33,6 +45,7 @@ from ..artifacts.images import ImageReference, admit_image, image_bytes
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ..artifacts import ManifestWorkspace
+from ..artifacts.workspace import ManifestInspectionStamp
 from ..documents.dependencies import CompositionDependencyError, requires_composition
 from .models import (
     OneShotPresentation,
@@ -61,6 +74,37 @@ _GENERATED_SCHEMA = GeneratedFile.model_json_schema()
 _PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
 
 
+def _stamp_seal(stamp: object) -> str:
+    if type(stamp) is not ManifestInspectionStamp:
+        message = 'invalid private inspection stamp'
+        raise TypeError(message)
+    return digest(
+        (
+            stamp.path.as_posix(),
+            stamp.process_id,
+            stamp.epoch,
+            stamp.generation,
+            stamp.digest,
+            stamp.file_identity,
+        )
+    )
+
+
+def _source_seal(source: InspectionSource) -> str:
+    return digest(
+        (
+            source.manifest,
+            source.handle,
+            _stamp_seal(source.stamp),
+            source.deterministic_issues,
+            source.custody,
+            id(source.owner),
+            source.protected_projection,
+            source.raw_to_protected,
+        )
+    )
+
+
 @toolset(prefix='presentations', metadata={'serialize_calls': True})
 class PresentationsToolSet:
     metadata = ProviderMetadata(
@@ -81,6 +125,7 @@ class PresentationsToolSet:
             extension='.pptx',
         )
         self.connection = None
+        self._semantic_review_composition: OfflineReviewComposition | None = None
 
     def compose_image(
         self,
@@ -212,6 +257,100 @@ class PresentationsToolSet:
         """
         with self._workspace.lock:
             return inspect_layout(self._workspace.load(presentation))
+
+    async def _sdk_inspection_dispatch(
+        self,
+        *,
+        call: InspectionCall,
+        arguments: Mapping[str, object],
+        dispatch: Callable[[], Awaitable[object]],
+    ) -> object:
+        """Review a complete atomic source inside the SDK's existing owner lane."""
+        if presentation_owner(call.target) is not self or not call.current():
+            return await dispatch()
+        handle = cast('Mapping[str, object]', arguments['presentation'])
+        workspace = self._workspace
+        call_seal = inspection_call_seal(call)
+        composition = call.composition
+        callback = composition.callback
+
+        def call_current() -> bool:
+            try:
+                return (
+                    inspection_call_seal(call)[0] == call_seal[0]
+                    and call.current()
+                    and self._semantic_review_composition is composition
+                    and presentation_owner(call.target) is self
+                )
+            except Exception:  # noqa: BLE001 - malformed callback records are advisory refusal.
+                return False
+
+        def capture() -> InspectionSource:
+            with workspace.lock:
+                manifest = workspace.load(handle)
+                return InspectionSource(
+                    cast('Mapping[str, object]', freeze(manifest)),
+                    cast('Mapping[str, object]', freeze(handle)),
+                    workspace._inspection_stamp(handle),  # pyright: ignore[reportPrivateUsage] # noqa: SLF001 - atomic private source stamp.
+                    cast('tuple[Mapping[str, object], ...]', freeze(inspect_layout(manifest))),
+                    source_custody(manifest),
+                    workspace,
+                )
+
+        source = cast('InspectionSource', await inspection_worker(capture))
+        # Independent originals are never passed to the callback. Frozen exposed
+        # dataclasses alone cannot prevent object.__setattr__ field substitution.
+        held_source = InspectionSource(
+            source.manifest,
+            source.handle,
+            None,
+            source.deterministic_issues,
+            source.custody,
+            source.owner,
+            source.protected_projection,
+            source.raw_to_protected,
+        )
+        stamp_seal = _stamp_seal(source.stamp)
+        source_seal = _source_seal(source)
+
+        def source_current() -> bool:
+            try:
+                return _source_seal(source) == source_seal
+            except Exception:  # noqa: BLE001 - malformed callback records are advisory refusal.
+                return False
+
+        review: object = None
+        if call_current():
+            try:
+                review = await callback(source, call)
+            except Exception:  # noqa: BLE001 - reviewer failure is advisory and value-free.
+                pass
+
+        def finish() -> list[LayoutIssue]:
+            with workspace.lock:
+                # Source change discards BOTH old issues and hints; recompute once,
+                # without a hidden second semantic decision.
+                if self._workspace is not workspace:
+                    return inspect_layout(self._workspace.load(handle))
+                manifest = workspace.load(handle)
+                current_stamp = workspace._inspection_stamp(handle)  # pyright: ignore[reportPrivateUsage] # noqa: SLF001 - atomic private source stamp.
+                if _stamp_seal(current_stamp) != stamp_seal:
+                    return inspect_layout(manifest)
+                if digest(held_source.manifest) != current_stamp.digest:
+                    return inspect_layout(manifest)
+                issues = cast('list[LayoutIssue]', thaw(held_source.deterministic_issues))
+                if (
+                    not call_current()
+                    or not source_current()
+                    or held_source.owner is not workspace
+                    or source_custody(manifest) != held_source.custody
+                    or call.arguments.get('presentation') != held_source.handle
+                ):
+                    return issues
+                issues.extend(cast('list[LayoutIssue]', admitted_hints(review, held_source)))
+                return issues
+
+        return await inspection_worker(finish)
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     @tool_output(_HANDLE_SCHEMA)

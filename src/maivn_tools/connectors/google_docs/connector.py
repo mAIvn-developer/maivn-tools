@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 from maivn import toolify, toolset
 
@@ -12,6 +12,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import text_id_from
+from ...runtime._paths import segment
 from ..google_workspace._shared import TokenSource, make_bearer_auth
 
 
@@ -21,18 +23,13 @@ def _extract_doc_id(candidate: Any) -> str:
     Also accepts a Drive search-result dict that uses ``file_id`` — Google
     Docs share their ``documentId`` with the Drive ``fileId``.
     """
-    if isinstance(candidate, str):
-        if not candidate:
-            raise ValueError('document_id must be a non-empty string')
-        return candidate
-    if isinstance(candidate, dict):
-        doc: dict[str, Any] = cast('dict[str, Any]', candidate)
-        for key in ('doc_id', 'document_id', 'documentId', 'file_id', 'id'):
-            value: Any = doc.get(key)
-            if isinstance(value, str) and value:
-                return value
-        raise ValueError('dict candidate has no document id')
-    raise ValueError('document_id must be a string or a document dict')
+    return text_id_from(
+        candidate,
+        ('doc_id', 'document_id', 'documentId', 'file_id', 'id'),
+        'document_id must be a string or a document dict',
+        empty='document_id must be a non-empty string',
+        missing='dict candidate has no document id',
+    )
 
 
 @toolset(prefix='google_docs')
@@ -91,7 +88,7 @@ class GoogleDocsToolSet:
         and ``revisionId``.
         """
         document_id = _extract_doc_id(document_id)
-        return self._client.get(f'/v1/documents/{document_id}').json()
+        return self._client.get(f'/v1/documents/{segment(document_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_document(self, title: str) -> dict[str, Any]:
@@ -126,7 +123,7 @@ class GoogleDocsToolSet:
         if write_control is not None:
             body['writeControl'] = write_control
         return self._client.post(
-            f'/v1/documents/{document_id}:batchUpdate',
+            f'/v1/documents/{segment(document_id)}:batchUpdate',
             json=body,
         ).json()
 

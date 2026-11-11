@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 _DEFAULT_LIST_LIMIT = 20
 
@@ -95,14 +97,12 @@ class OpenAIToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
-        headers: dict[str, str] = {'Accept': 'application/json'}
-        if organization is not None:
-            headers['OpenAI-Organization'] = organization
-        if project is not None:
-            headers['OpenAI-Project'] = project
+        headers: dict[str, str] = {
+            'Accept': 'application/json',
+            **without_none({'OpenAI-Organization': organization, 'OpenAI-Project': project}),
+        }
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
             auth=BearerTokenAuth(api_key),
@@ -144,27 +144,24 @@ class OpenAIToolSet:
             raise ValueError('model must be a non-empty string')
         if not messages:
             raise ValueError('messages must be a non-empty list')
-        body: dict[str, Any] = {'model': model, 'messages': messages}
-        if temperature is not None:
-            body['temperature'] = temperature
-        if max_tokens is not None:
-            body['max_tokens'] = max_tokens
-        if max_completion_tokens is not None:
-            body['max_completion_tokens'] = max_completion_tokens
-        if top_p is not None:
-            body['top_p'] = top_p
-        if tools is not None:
-            body['tools'] = tools
-        if tool_choice is not None:
-            body['tool_choice'] = tool_choice
-        if response_format is not None:
-            body['response_format'] = response_format
-        if seed is not None:
-            body['seed'] = seed
-        if user is not None:
-            body['user'] = user
-        if stop is not None:
-            body['stop'] = stop
+        body: dict[str, Any] = {
+            'model': model,
+            'messages': messages,
+            **without_none(
+                {
+                    'temperature': temperature,
+                    'max_tokens': max_tokens,
+                    'max_completion_tokens': max_completion_tokens,
+                    'top_p': top_p,
+                    'tools': tools,
+                    'tool_choice': tool_choice,
+                    'response_format': response_format,
+                    'seed': seed,
+                    'user': user,
+                    'stop': stop,
+                }
+            ),
+        }
         return self._client.post('/v1/chat/completions', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -194,19 +191,20 @@ class OpenAIToolSet:
         """
         if not model:
             raise ValueError('model must be a non-empty string')
-        body: dict[str, Any] = {'model': model, 'input': input}
-        if instructions is not None:
-            body['instructions'] = instructions
-        if tools is not None:
-            body['tools'] = tools
-        if tool_choice is not None:
-            body['tool_choice'] = tool_choice
-        if text is not None:
-            body['text'] = text
-        if store is not None:
-            body['store'] = store
-        if metadata is not None:
-            body['metadata'] = metadata
+        body: dict[str, Any] = {
+            'model': model,
+            'input': input,
+            **without_none(
+                {
+                    'instructions': instructions,
+                    'tools': tools,
+                    'tool_choice': tool_choice,
+                    'text': text,
+                    'store': store,
+                    'metadata': metadata,
+                }
+            ),
+        }
         return self._client.post('/v1/responses', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -218,14 +216,14 @@ class OpenAIToolSet:
         """
         if not response_id:
             raise ValueError('response_id must be a non-empty string')
-        return self._client.get(f'/v1/responses/{response_id}').json()
+        return self._client.get(f'/v1/responses/{segment(response_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_response(self, response_id: str) -> dict[str, Any]:
         """Delete a stored Response. Destructive; confirm with the user first."""
         if not response_id:
             raise ValueError('response_id must be a non-empty string')
-        return self._client.delete(f'/v1/responses/{response_id}').json()
+        return self._client.delete(f'/v1/responses/{segment(response_id)}').json()
 
     # MARK: - Embeddings
 
@@ -251,10 +249,7 @@ class OpenAIToolSet:
             if encoding_format not in {'float', 'base64'}:
                 raise ValueError("encoding_format must be 'float' or 'base64'")
             body['encoding_format'] = encoding_format
-        if dimensions is not None:
-            body['dimensions'] = dimensions
-        if user is not None:
-            body['user'] = user
+        body.update(without_none({'dimensions': dimensions, 'user': user}))
         return self._client.post('/v1/embeddings', json=body).json()
 
     # MARK: - Models
@@ -304,7 +299,7 @@ class OpenAIToolSet:
         """
         if not model:
             raise ValueError('model must be a non-empty string')
-        return self._client.get(f'/v1/models/{model}').json()
+        return self._client.get(f'/v1/models/{segment(model)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_fine_tuned_model(self, model: str) -> dict[str, Any]:
@@ -315,7 +310,7 @@ class OpenAIToolSet:
         """
         if not model:
             raise ValueError('model must be a non-empty string')
-        return self._client.delete(f'/v1/models/{model}').json()
+        return self._client.delete(f'/v1/models/{segment(model)}').json()
 
     # MARK: - Images / Audio
 
@@ -339,19 +334,20 @@ class OpenAIToolSet:
         """
         if not model or not prompt:
             raise ValueError('model and prompt must be non-empty')
-        body: dict[str, Any] = {'model': model, 'prompt': prompt}
-        if n is not None:
-            body['n'] = n
-        if size is not None:
-            body['size'] = size
-        if quality is not None:
-            body['quality'] = quality
-        if response_format is not None:
-            body['response_format'] = response_format
-        if style is not None:
-            body['style'] = style
-        if user is not None:
-            body['user'] = user
+        body: dict[str, Any] = {
+            'model': model,
+            'prompt': prompt,
+            **without_none(
+                {
+                    'n': n,
+                    'size': size,
+                    'quality': quality,
+                    'response_format': response_format,
+                    'style': style,
+                    'user': user,
+                }
+            ),
+        }
         return self._client.post('/v1/images/generations', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -372,11 +368,12 @@ class OpenAIToolSet:
         """
         if not model or not voice or not input:
             raise ValueError('model, voice, and input must be non-empty')
-        body: dict[str, Any] = {'model': model, 'voice': voice, 'input': input}
-        if response_format is not None:
-            body['response_format'] = response_format
-        if speed is not None:
-            body['speed'] = speed
+        body: dict[str, Any] = {
+            'model': model,
+            'voice': voice,
+            'input': input,
+            **without_none({'response_format': response_format, 'speed': speed}),
+        }
         response = self._client.post('/v1/audio/speech', json=body)
         return {'status': response.status, 'body': response.body}
 
@@ -434,7 +431,7 @@ class OpenAIToolSet:
         resolved = _resolve_id(file_id, 'file_id', 'id')
         if not resolved:
             raise ValueError('file_id must be a non-empty string')
-        return self._client.get(f'/v1/files/{resolved}').json()
+        return self._client.get(f'/v1/files/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_file(self, file_id: Any) -> dict[str, Any]:
@@ -446,7 +443,7 @@ class OpenAIToolSet:
         resolved = _resolve_id(file_id, 'file_id', 'id')
         if not resolved:
             raise ValueError('file_id must be a non-empty string')
-        return self._client.delete(f'/v1/files/{resolved}').json()
+        return self._client.delete(f'/v1/files/{segment(resolved)}').json()
 
     # MARK: - Batches
 
@@ -529,7 +526,7 @@ class OpenAIToolSet:
         resolved = _resolve_id(batch_id, 'batch_id', 'id')
         if not resolved:
             raise ValueError('batch_id must be a non-empty string')
-        return self._client.get(f'/v1/batches/{resolved}').json()
+        return self._client.get(f'/v1/batches/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def cancel_batch(self, batch_id: Any) -> dict[str, Any]:
@@ -541,7 +538,7 @@ class OpenAIToolSet:
         resolved = _resolve_id(batch_id, 'batch_id', 'id')
         if not resolved:
             raise ValueError('batch_id must be a non-empty string')
-        return self._client.post(f'/v1/batches/{resolved}/cancel').json()
+        return self._client.post(f'/v1/batches/{segment(resolved)}/cancel').json()
 
     # MARK: - Moderations
 
@@ -586,10 +583,7 @@ class OpenAIToolSet:
         body: dict[str, Any] = {'training_file': resolved_training, 'model': model}
         if validation_file is not None:
             body['validation_file'] = _resolve_id(validation_file, 'file_id', 'id')
-        if hyperparameters is not None:
-            body['hyperparameters'] = hyperparameters
-        if suffix is not None:
-            body['suffix'] = suffix
+        body.update(without_none({'hyperparameters': hyperparameters, 'suffix': suffix}))
         return self._client.post('/v1/fine_tuning/jobs', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -643,7 +637,7 @@ class OpenAIToolSet:
         resolved = _resolve_id(job_id, 'job_id', 'id')
         if not resolved:
             raise ValueError('job_id must be a non-empty string')
-        return self._client.post(f'/v1/fine_tuning/jobs/{resolved}/cancel').json()
+        return self._client.post(f'/v1/fine_tuning/jobs/{segment(resolved)}/cancel').json()
 
     # MARK: - Vector stores
 
@@ -667,10 +661,7 @@ class OpenAIToolSet:
         body: dict[str, Any] = {'name': name}
         if file_ids is not None:
             body['file_ids'] = [_resolve_id(fid, 'file_id', 'id') for fid in file_ids]
-        if metadata is not None:
-            body['metadata'] = metadata
-        if expires_after is not None:
-            body['expires_after'] = expires_after
+        body.update(without_none({'metadata': metadata, 'expires_after': expires_after}))
         return self._client.post('/v1/vector_stores', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -719,7 +710,7 @@ class OpenAIToolSet:
         resolved = _resolve_id(vector_store_id, 'store_id', 'id')
         if not resolved:
             raise ValueError('vector_store_id must be a non-empty string')
-        return self._client.get(f'/v1/vector_stores/{resolved}').json()
+        return self._client.get(f'/v1/vector_stores/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_vector_store(self, vector_store_id: Any) -> dict[str, Any]:
@@ -730,4 +721,4 @@ class OpenAIToolSet:
         resolved = _resolve_id(vector_store_id, 'store_id', 'id')
         if not resolved:
             raise ValueError('vector_store_id must be a non-empty string')
-        return self._client.delete(f'/v1/vector_stores/{resolved}').json()
+        return self._client.delete(f'/v1/vector_stores/{segment(resolved)}').json()

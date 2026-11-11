@@ -13,6 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require
+from ...runtime._urls import require_dns_label, require_https_base_url
 
 
 @toolset(prefix='zendesk')
@@ -64,11 +67,13 @@ class ZendeskToolSet:
     ) -> None:
         if base_url is None and not subdomain:
             raise ValueError('Either subdomain or base_url is required')
-        if not email:
-            raise ValueError('email is required')
-        if not api_token:
-            raise ValueError('api_token is required')
-        resolved_base = base_url or f'https://{subdomain}.zendesk.com'
+        require(email=email)
+        require(api_token=api_token)
+        resolved_base = (
+            require_https_base_url(base_url, name='base_url')
+            if base_url is not None
+            else f'https://{require_dns_label(subdomain, name="subdomain")}.zendesk.com'
+        )
         self.connection = connection
         self._client = HttpClient(
             base_url=resolved_base.rstrip('/'),
@@ -141,7 +146,7 @@ class ZendeskToolSet:
         of such dicts.
         """
         resolved = self._extract_ticket_id(ticket_id)
-        return self._client.get(f'/api/v2/tickets/{resolved}.json').json()
+        return self._client.get(f'/api/v2/tickets/{segment(resolved)}.json').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_ticket(
@@ -189,7 +194,7 @@ class ZendeskToolSet:
         if not patch:
             raise ValueError('patch must be a non-empty dict')
         return self._client.put(
-            f'/api/v2/tickets/{resolved}.json',
+            f'/api/v2/tickets/{segment(resolved)}.json',
             json={'ticket': patch},
         ).json()
 
@@ -210,7 +215,7 @@ class ZendeskToolSet:
         if not body:
             raise ValueError('body must be a non-empty string')
         payload = {'ticket': {'comment': {'body': body, 'public': public}}}
-        return self._client.put(f'/api/v2/tickets/{resolved}.json', json=payload).json()
+        return self._client.put(f'/api/v2/tickets/{segment(resolved)}.json', json=payload).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_user(self, user_id: int) -> dict[str, Any]:
@@ -275,7 +280,7 @@ class ZendeskToolSet:
         """
         resolved = self._extract_ticket_id(ticket_id)
         return self._client.get(
-            f'/api/v2/tickets/{resolved}/comments.json',
+            f'/api/v2/tickets/{segment(resolved)}/comments.json',
             params={'per_page': per_page, 'page': page},
         ).json()
 
@@ -287,7 +292,7 @@ class ZendeskToolSet:
         raw integer ID or a dict/list from the ticket search/list tools.
         """
         resolved = self._extract_ticket_id(ticket_id)
-        self._client.delete(f'/api/v2/tickets/{resolved}.json')
+        self._client.delete(f'/api/v2/tickets/{segment(resolved)}.json')
         return {'id': resolved, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -312,7 +317,7 @@ class ZendeskToolSet:
             payload['target_comment'] = comment
             payload['source_comment'] = comment
         return self._client.post(
-            f'/api/v2/tickets/{resolved_target}/merge.json',
+            f'/api/v2/tickets/{segment(resolved_target)}/merge.json',
             json=payload,
         ).json()
 

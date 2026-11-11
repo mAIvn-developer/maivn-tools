@@ -28,7 +28,6 @@ Agent-ready behavior:
 from __future__ import annotations
 
 from typing import Any, cast
-from urllib.parse import quote
 
 from maivn import tool_output, toolify, toolset
 
@@ -37,6 +36,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._summaries import short_sha
 from .output_schemas import (
     LIST_BRANCHES_OUTPUT,
     LIST_COMMITS_OUTPUT,
@@ -45,6 +45,8 @@ from .output_schemas import (
     LIST_PIPELINES_OUTPUT,
     LIST_PROJECTS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
+from ...runtime._paths import path_as_segment, segment
 
 _SHA_DISPLAY_LEN = 8
 
@@ -92,8 +94,7 @@ class GitLabToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not token:
-            raise ValueError('token is required')
+        require(token=token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -133,7 +134,7 @@ class GitLabToolSet:
         if isinstance(project, str):
             if not project:
                 raise ValueError('project must be non-empty')
-            return quote(project, safe='')
+            return path_as_segment(project)
         raise ValueError('project must be an int, string, or project dict')
 
     @staticmethod
@@ -148,12 +149,6 @@ class GitLabToolSet:
         raise ValueError("expected an int iid or an issue dict with 'iid'")
 
     # MARK: - Summary helpers
-
-    @staticmethod
-    def _short_sha(sha: Any) -> str:
-        if isinstance(sha, str) and sha:
-            return sha[:_SHA_DISPLAY_LEN]
-        return ''
 
     @staticmethod
     def _user_name(user: Any) -> str:
@@ -268,7 +263,7 @@ class GitLabToolSet:
             'status': pipeline.get('status', ''),
             'source': pipeline.get('source', ''),
             'ref': pipeline.get('ref', ''),
-            'short_sha': cls._short_sha(sha),
+            'short_sha': short_sha(sha, _SHA_DISPLAY_LEN),
             'created_at': pipeline.get('created_at', ''),
             'updated_at': pipeline.get('updated_at', ''),
             'web_url': pipeline.get('web_url', ''),
@@ -294,7 +289,7 @@ class GitLabToolSet:
             'default': branch.get('default', False),
             'protected': branch.get('protected', False),
             'merged': branch.get('merged', False),
-            'short_sha': cls._short_sha(sha),
+            'short_sha': short_sha(sha, _SHA_DISPLAY_LEN),
             'web_url': branch.get('web_url', ''),
         }
         if include_ids:
@@ -313,7 +308,7 @@ class GitLabToolSet:
         message = commit.get('message') or commit.get('title') or ''
         summary: dict[str, Any] = {
             'commit_ref': f'commit_{index}',
-            'short_sha': cls._short_sha(sha),
+            'short_sha': short_sha(sha, _SHA_DISPLAY_LEN),
             'title': commit.get('title', '') or message.splitlines()[0] if message else '',
             'author': commit.get('author_name', ''),
             'authored_at': commit.get('authored_date', '') or commit.get('created_at', ''),
@@ -349,11 +344,11 @@ class GitLabToolSet:
         Returns the raw GitLab user list — ``username`` is the stable
         identifier you can pass to ``assignee_username`` filters.
         """
-        params: dict[str, Any] = {'page': page, 'per_page': per_page}
-        if search is not None:
-            params['search'] = search
-        if username is not None:
-            params['username'] = username
+        params: dict[str, Any] = {
+            'page': page,
+            'per_page': per_page,
+            **without_none({'search': search, 'username': username}),
+        }
         if active is not None:
             params['active'] = str(active).lower()
         return self._client.get('/api/v4/users', params=params).json()
@@ -462,10 +457,11 @@ class GitLabToolSet:
             params['state'] = state
         if labels is not None:
             params['labels'] = ','.join(labels)
-        if assignee_username is not None:
-            params['assignee_username'] = assignee_username
-        if author_username is not None:
-            params['author_username'] = author_username
+        params.update(
+            without_none(
+                {'assignee_username': assignee_username, 'author_username': author_username}
+            )
+        )
         raw: Any = self._client.get(
             f'/api/v4/projects/{self._encode_project(project)}/issues',
             params=params,
@@ -487,7 +483,7 @@ class GitLabToolSet:
         Returns the raw issue resource.
         """
         return self._client.get(
-            f'/api/v4/projects/{self._encode_project(project)}/issues/{iid}',
+            f'/api/v4/projects/{self._encode_project(project)}/issues/{segment(iid)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -513,10 +509,7 @@ class GitLabToolSet:
             payload['description'] = description
         if labels is not None:
             payload['labels'] = ','.join(labels)
-        if assignee_ids is not None:
-            payload['assignee_ids'] = assignee_ids
-        if milestone_id is not None:
-            payload['milestone_id'] = milestone_id
+        payload.update(without_none({'assignee_ids': assignee_ids, 'milestone_id': milestone_id}))
         return self._client.post(
             f'/api/v4/projects/{self._encode_project(project)}/issues',
             json=payload,
@@ -555,8 +548,9 @@ class GitLabToolSet:
             iid = iid_value
         if not isinstance(fields, dict) or not fields:
             raise ValueError('fields must be a non-empty dict')
+        issue_iid = segment(cast('object', iid))
         return self._client.put(
-            f'/api/v4/projects/{self._encode_project(project)}/issues/{iid}',
+            f'/api/v4/projects/{self._encode_project(project)}/issues/{issue_iid}',
             json=fields,
         ).json()
 
@@ -571,7 +565,7 @@ class GitLabToolSet:
         Returns ``{"iid": ..., "deleted": True}``.
         """
         self._client.delete(
-            f'/api/v4/projects/{self._encode_project(project)}/issues/{iid}',
+            f'/api/v4/projects/{self._encode_project(project)}/issues/{segment(iid)}',
         )
         return {'iid': iid, 'deleted': True}
 
@@ -639,21 +633,20 @@ class GitLabToolSet:
         Returns the new merge request resource — ``iid`` is the
         project-scoped user-facing identifier.
         """
-        if not source_branch or not target_branch or not title:
-            raise ValueError('source_branch, target_branch, and title are required')
+        require(source_branch=source_branch, target_branch=target_branch, title=title)
         payload: dict[str, Any] = {
             'source_branch': source_branch,
             'target_branch': target_branch,
             'title': title,
+            **without_none(
+                {
+                    'description': description,
+                    'assignee_ids': assignee_ids,
+                    'reviewer_ids': reviewer_ids,
+                    'remove_source_branch': remove_source_branch,
+                }
+            ),
         }
-        if description is not None:
-            payload['description'] = description
-        if assignee_ids is not None:
-            payload['assignee_ids'] = assignee_ids
-        if reviewer_ids is not None:
-            payload['reviewer_ids'] = reviewer_ids
-        if remove_source_branch is not None:
-            payload['remove_source_branch'] = remove_source_branch
         return self._client.post(
             f'/api/v4/projects/{self._encode_project(project)}/merge_requests',
             json=payload,
@@ -673,15 +666,15 @@ class GitLabToolSet:
 
         Returns the updated merge request resource.
         """
-        payload: dict[str, Any] = {}
-        if merge_commit_message is not None:
-            payload['merge_commit_message'] = merge_commit_message
-        if squash is not None:
-            payload['squash'] = squash
-        if should_remove_source_branch is not None:
-            payload['should_remove_source_branch'] = should_remove_source_branch
+        payload: dict[str, Any] = without_none(
+            {
+                'merge_commit_message': merge_commit_message,
+                'squash': squash,
+                'should_remove_source_branch': should_remove_source_branch,
+            }
+        )
         return self._client.put(
-            f'/api/v4/projects/{self._encode_project(project)}/merge_requests/{iid}/merge',
+            f'/api/v4/projects/{self._encode_project(project)}/merge_requests/{segment(iid)}/merge',
             json=payload or None,
         ).json()
 
@@ -696,7 +689,7 @@ class GitLabToolSet:
         Returns the raw merge request resource.
         """
         return self._client.get(
-            f'/api/v4/projects/{self._encode_project(project)}/merge_requests/{iid}',
+            f'/api/v4/projects/{self._encode_project(project)}/merge_requests/{segment(iid)}',
         ).json()
 
     # MARK: - Pipelines
@@ -723,11 +716,11 @@ class GitLabToolSet:
         """
         if per_page < 1 or per_page > 100:
             raise ValueError('per_page must be between 1 and 100')
-        params: dict[str, Any] = {'page': page, 'per_page': per_page}
-        if status is not None:
-            params['status'] = status
-        if ref is not None:
-            params['ref'] = ref
+        params: dict[str, Any] = {
+            'page': page,
+            'per_page': per_page,
+            **without_none({'status': status, 'ref': ref}),
+        }
         raw: Any = self._client.get(
             f'/api/v4/projects/{self._encode_project(project)}/pipelines',
             params=params,
@@ -776,7 +769,7 @@ class GitLabToolSet:
         Returns the raw pipeline resource.
         """
         return self._client.get(
-            f'/api/v4/projects/{self._encode_project(project)}/pipelines/{pipeline_id}',
+            f'/api/v4/projects/{self._encode_project(project)}/pipelines/{segment(pipeline_id)}',
         ).json()
 
     # MARK: - Repository files
@@ -797,7 +790,7 @@ class GitLabToolSet:
         if not file_path or not ref:
             raise ValueError('file_path and ref must be non-empty')
         encoded_project = self._encode_project(project)
-        encoded_path = quote(file_path, safe='')
+        encoded_path = path_as_segment(file_path)
         return self._client.get(
             f'/api/v4/projects/{encoded_project}/repository/files/{encoded_path}',
             params={'ref': ref},
@@ -862,13 +855,10 @@ class GitLabToolSet:
         """
         if per_page < 1 or per_page > 100:
             raise ValueError('per_page must be between 1 and 100')
-        params: dict[str, Any] = {'per_page': per_page}
-        if ref_name is not None:
-            params['ref_name'] = ref_name
-        if since is not None:
-            params['since'] = since
-        if until is not None:
-            params['until'] = until
+        params: dict[str, Any] = {
+            'per_page': per_page,
+            **without_none({'ref_name': ref_name, 'since': since, 'until': until}),
+        }
         raw: Any = self._client.get(
             f'/api/v4/projects/{self._encode_project(project)}/repository/commits',
             params=params,

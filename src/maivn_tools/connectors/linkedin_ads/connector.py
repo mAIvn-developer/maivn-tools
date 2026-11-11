@@ -14,6 +14,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require
 
 # MARK: Constants
 
@@ -144,8 +146,7 @@ class LinkedInAdsToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -224,7 +225,7 @@ class LinkedInAdsToolSet:
         resolved_id = _coerce_int_id(ad_account_id, key='ad_account_id')
         if not resolved_id:
             raise ValueError('ad_account_id is required')
-        return _payload_dict(self._client.get(f'/rest/adAccounts/{resolved_id}').json())
+        return _payload_dict(self._client.get(f'/rest/adAccounts/{segment(resolved_id)}').json())
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_campaigns(
@@ -259,7 +260,7 @@ class LinkedInAdsToolSet:
             params['pageToken'] = page_token
         payload = _payload_dict(
             self._client.get(
-                f'/rest/adAccounts/{account}/adCampaigns',
+                f'/rest/adAccounts/{segment(account)}/adCampaigns',
                 params=params,
                 headers={'X-RestLi-Method': 'FINDER'},
             ).json()
@@ -307,7 +308,9 @@ class LinkedInAdsToolSet:
         if not account or not campaign:
             raise ValueError('ad_account_id and campaign_id are required')
         return _payload_dict(
-            self._client.get(f'/rest/adAccounts/{account}/adCampaigns/{campaign}').json()
+            self._client.get(
+                f'/rest/adAccounts/{segment(account)}/adCampaigns/{segment(campaign)}'
+            ).json()
         )
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -330,7 +333,7 @@ class LinkedInAdsToolSet:
             raise ValueError('ad_account_id, campaign_id, and patch are required')
         return _payload_dict(
             self._client.post(
-                f'/rest/adAccounts/{account}/adCampaigns/{campaign}',
+                f'/rest/adAccounts/{segment(account)}/adCampaigns/{segment(campaign)}',
                 json={'patch': {'$set': patch}},
                 headers={'X-RestLi-Method': 'PARTIAL_UPDATE'},
             ).json()
@@ -367,7 +370,7 @@ class LinkedInAdsToolSet:
             params['pageToken'] = page_token
         payload = _payload_dict(
             self._client.get(
-                f'/rest/adAccounts/{account}/creatives',
+                f'/rest/adAccounts/{segment(account)}/creatives',
                 params=params,
                 headers={'X-RestLi-Method': 'FINDER'},
             ).json()
@@ -415,8 +418,7 @@ class LinkedInAdsToolSet:
         ``date_range`` is ``{"start": {"year": 2026, "month": 1, "day": 1},
         "end": {...}}``. Returns the raw analytics ``elements``.
         """
-        if not pivot or not date_range:
-            raise ValueError('pivot and date_range are required')
+        require(pivot=pivot, date_range=date_range)
         if pivot not in {
             'ACCOUNT',
             'CAMPAIGN',
@@ -466,8 +468,7 @@ class LinkedInAdsToolSet:
         default; set ``include_ids=True`` when a follow-up tool (e.g.
         :meth:`add_users_to_dmp_segment`) needs the raw ``segment_id``.
         """
-        if not account:
-            raise ValueError('account is required')
+        require(account=account)
         payload = _payload_dict(
             self._client.get(
                 '/rest/dmpSegments',
@@ -482,10 +483,10 @@ class LinkedInAdsToolSet:
         )
         elements = _payload_elements(payload)
         summaries: list[dict[str, Any]] = []
-        for index, segment in enumerate(elements, start=1):
-            if not isinstance(segment, dict):
+        for index, element in enumerate(elements, start=1):
+            if not isinstance(element, dict):
                 continue
-            segment_dict = cast(dict[str, Any], segment)
+            segment_dict = cast(dict[str, Any], element)
             summary: dict[str, Any] = {
                 'segment_ref': f'segment_{index}',
                 'name': segment_dict.get('name', ''),
@@ -541,7 +542,7 @@ class LinkedInAdsToolSet:
             raise ValueError('segment_id and users are required')
         return _payload_dict(
             self._client.post(
-                f'/rest/dmpSegments/{resolved_id}/users',
+                f'/rest/dmpSegments/{segment(resolved_id)}/users',
                 json={'elements': users},
             ).json()
         )

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 from maivn import toolify, toolset
 
@@ -12,23 +12,21 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import text_id_from
+from ...runtime._paths import checked_segment, segment
 from ..microsoft_graph._shared import TokenSource, make_graph_client
+from ...runtime._payloads import without_none
 
 
 def _extract_excel_item_id(candidate: Any) -> str:
     """Pull an Excel workbook item id out of a raw string or Graph item dict."""
-    if isinstance(candidate, str):
-        if not candidate:
-            raise ValueError('item_id must be a non-empty string')
-        return candidate
-    if isinstance(candidate, dict):
-        item: dict[str, Any] = cast(dict[str, Any], candidate)
-        for key in ('item_id', 'file_id', 'workbook_id', 'id'):
-            value: Any = item.get(key)
-            if isinstance(value, str) and value:
-                return value
-        raise ValueError('dict candidate has no Excel item id')
-    raise ValueError('item_id must be a string or an item dict')
+    return text_id_from(
+        candidate,
+        ('item_id', 'file_id', 'workbook_id', 'id'),
+        'item_id must be a string or an item dict',
+        empty='item_id must be a non-empty string',
+        missing='dict candidate has no Excel item id',
+    )
 
 
 @toolset(prefix='excel')
@@ -67,7 +65,7 @@ class MicrosoftExcelToolSet:
         connection: ConnectionMetadata | None = None,
     ) -> None:
         self.connection = connection
-        self._drive_root = f'drives/{drive_id}' if drive_id else 'me/drive'
+        self._drive_root = f'drives/{checked_segment(drive_id)}' if drive_id else 'me/drive'
         self._client: HttpClient = make_graph_client(token, transport=transport)
 
     @property
@@ -76,7 +74,7 @@ class MicrosoftExcelToolSet:
 
     def _path(self, item_id: Any, suffix: str = '') -> str:
         item_id = _extract_excel_item_id(item_id)
-        base = f'/{self._drive_root}/items/{item_id}/workbook'
+        base = f'/{self._drive_root}/items/{segment(item_id)}/workbook'
         return f'{base}{suffix}'
 
     # MARK: - Worksheets
@@ -99,7 +97,7 @@ class MicrosoftExcelToolSet:
         """
         if not name:
             raise ValueError('name must be a non-empty string')
-        return self._client.get(self._path(item_id, f'/worksheets/{name}')).json()
+        return self._client.get(self._path(item_id, f'/worksheets/{segment(name)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def add_worksheet(self, item_id: Any, *, name: str | None = None) -> dict[str, Any]:
@@ -124,7 +122,7 @@ class MicrosoftExcelToolSet:
         """
         if not name:
             raise ValueError('name must be a non-empty string')
-        self._client.delete(self._path(item_id, f'/worksheets/{name}'))
+        self._client.delete(self._path(item_id, f'/worksheets/{segment(name)}'))
         return {'name': name, 'deleted': True}
 
     # MARK: - Ranges
@@ -145,7 +143,10 @@ class MicrosoftExcelToolSet:
         if not worksheet or not address:
             raise ValueError('worksheet and address must be non-empty')
         return self._client.get(
-            self._path(item_id, f"/worksheets/{worksheet}/range(address='{address}')"),
+            self._path(
+                item_id,
+                f"/worksheets/{segment(worksheet)}/range(address='{segment(_odata_string(address))}')",
+            ),
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -161,7 +162,7 @@ class MicrosoftExcelToolSet:
         Accepts a raw item id or a Graph item dict for ``item_id``.
         Good first call when you don't know the data extent.
         """
-        suffix = f'/worksheets/{worksheet}/usedRange'
+        suffix = f'/worksheets/{segment(worksheet)}/usedRange'
         if values_only:
             suffix += '(valuesOnly=true)'
         return self._client.get(self._path(item_id, suffix)).json()
@@ -184,13 +185,15 @@ class MicrosoftExcelToolSet:
         """
         if not worksheet or not address:
             raise ValueError('worksheet and address must be non-empty')
-        body: dict[str, Any] = {'values': values}
-        if formulas is not None:
-            body['formulas'] = formulas
-        if number_format is not None:
-            body['numberFormat'] = number_format
+        body: dict[str, Any] = {
+            'values': values,
+            **without_none({'formulas': formulas, 'numberFormat': number_format}),
+        }
         return self._client.patch(
-            self._path(item_id, f"/worksheets/{worksheet}/range(address='{address}')"),
+            self._path(
+                item_id,
+                f"/worksheets/{segment(worksheet)}/range(address='{segment(_odata_string(address))}')",
+            ),
             json=body,
         ).json()
 
@@ -214,7 +217,7 @@ class MicrosoftExcelToolSet:
         return self._client.post(
             self._path(
                 item_id,
-                f"/worksheets/{worksheet}/range(address='{address}')/clear",
+                f"/worksheets/{segment(worksheet)}/range(address='{segment(_odata_string(address))}')/clear",
             ),
             json={'applyTo': apply_to},
         ).json()
@@ -227,7 +230,7 @@ class MicrosoftExcelToolSet:
 
         Accepts a raw item id or a Graph item dict for ``item_id``.
         """
-        suffix = '/tables' if worksheet is None else f'/worksheets/{worksheet}/tables'
+        suffix = '/tables' if worksheet is None else f'/worksheets/{segment(worksheet)}/tables'
         return self._client.get(self._path(item_id, suffix)).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -248,7 +251,7 @@ class MicrosoftExcelToolSet:
         if not worksheet or not address:
             raise ValueError('worksheet and address must be non-empty')
         return self._client.post(
-            self._path(item_id, f'/worksheets/{worksheet}/tables/add'),
+            self._path(item_id, f'/worksheets/{segment(worksheet)}/tables/add'),
             json={'address': address, 'hasHeaders': has_headers},
         ).json()
 
@@ -272,7 +275,7 @@ class MicrosoftExcelToolSet:
         if index is not None:
             body['index'] = index
         return self._client.post(
-            self._path(item_id, f'/tables/{table_name}/rows/add'),
+            self._path(item_id, f'/tables/{segment(table_name)}/rows/add'),
             json=body,
         ).json()
 
@@ -285,7 +288,7 @@ class MicrosoftExcelToolSet:
         if not table_name:
             raise ValueError('table_name must be a non-empty string')
         return self._client.get(
-            self._path(item_id, f'/tables/{table_name}/rows'),
+            self._path(item_id, f'/tables/{segment(table_name)}/rows'),
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -296,7 +299,7 @@ class MicrosoftExcelToolSet:
         """
         if not table_name:
             raise ValueError('table_name must be a non-empty string')
-        self._client.delete(self._path(item_id, f'/tables/{table_name}'))
+        self._client.delete(self._path(item_id, f'/tables/{segment(table_name)}'))
         return {'name': table_name, 'deleted': True}
 
     # MARK: - Sessions
@@ -334,3 +337,8 @@ class MicrosoftExcelToolSet:
             json={},
         )
         return {'session_id': workbook_session_id, 'closed': True, 'status': response.status}
+
+
+def _odata_string(value: str) -> str:
+    """Escape a value for an OData string literal: a single quote is doubled."""
+    return value.replace("'", "''")

@@ -12,6 +12,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Summary helpers
 
@@ -149,8 +151,7 @@ class FivetranToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key or not api_secret:
-            raise ValueError('api_key and api_secret are required')
+        require(api_key=api_key, api_secret=api_secret)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -239,7 +240,7 @@ class FivetranToolSet:
         if cursor is not None:
             params['cursor'] = cursor
         payload: dict[str, Any] = self._client.get(
-            f'/v1/groups/{resolved_group_id}/connectors', params=params
+            f'/v1/groups/{segment(resolved_group_id)}/connectors', params=params
         ).json()
         if raw:
             return payload
@@ -272,7 +273,7 @@ class FivetranToolSet:
         resolved_id = _coerce_id(connector_id, 'connector_id', 'id')
         if not resolved_id:
             raise ValueError('connector_id is required')
-        return self._client.get(f'/v1/connectors/{resolved_id}').json()
+        return self._client.get(f'/v1/connectors/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_connector(
@@ -295,18 +296,17 @@ class FivetranToolSet:
         resolved_id = _coerce_id(connector_id, 'connector_id', 'id')
         if not resolved_id:
             raise ValueError('connector_id is required')
-        body: dict[str, Any] = {}
-        if paused is not None:
-            body['paused'] = paused
-        if sync_frequency is not None:
-            body['sync_frequency'] = sync_frequency
-        if schedule_type is not None:
-            body['schedule_type'] = schedule_type
-        if config is not None:
-            body['config'] = config
+        body: dict[str, Any] = without_none(
+            {
+                'paused': paused,
+                'sync_frequency': sync_frequency,
+                'schedule_type': schedule_type,
+                'config': config,
+            }
+        )
         if not body:
             raise ValueError('at least one update field is required')
-        return self._client.patch(f'/v1/connectors/{resolved_id}', json=body).json()
+        return self._client.patch(f'/v1/connectors/{segment(resolved_id)}', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def trigger_sync(
@@ -326,7 +326,7 @@ class FivetranToolSet:
         if not resolved_id:
             raise ValueError('connector_id is required')
         return self._client.post(
-            f'/v1/connectors/{resolved_id}/sync',
+            f'/v1/connectors/{segment(resolved_id)}/sync',
             json={'force': force},
         ).json()
 
@@ -351,7 +351,7 @@ class FivetranToolSet:
         if scope is not None:
             body['scope'] = scope
         return self._client.post(
-            f'/v1/connectors/{resolved_id}/resync',
+            f'/v1/connectors/{segment(resolved_id)}/resync',
             json=body or None,
         ).json()
 
@@ -366,7 +366,7 @@ class FivetranToolSet:
         resolved_id = _coerce_id(connector_id, 'connector_id', 'id')
         if not resolved_id:
             raise ValueError('connector_id is required')
-        return self._client.delete(f'/v1/connectors/{resolved_id}').json()
+        return self._client.delete(f'/v1/connectors/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_connector_schemas(self, connector_id: Any) -> dict[str, Any]:
@@ -380,7 +380,7 @@ class FivetranToolSet:
         resolved_id = _coerce_id(connector_id, 'connector_id', 'id')
         if not resolved_id:
             raise ValueError('connector_id is required')
-        return self._client.get(f'/v1/connectors/{resolved_id}/schemas').json()
+        return self._client.get(f'/v1/connectors/{segment(resolved_id)}/schemas').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_destinations(
@@ -433,7 +433,7 @@ class FivetranToolSet:
         resolved_id = _coerce_id(destination_id, 'destination_id', 'id')
         if not resolved_id:
             raise ValueError('destination_id is required')
-        return self._client.get(f'/v1/destinations/{resolved_id}').json()
+        return self._client.get(f'/v1/destinations/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_users(

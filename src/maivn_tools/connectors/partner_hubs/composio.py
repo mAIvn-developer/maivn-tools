@@ -19,6 +19,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import without_none
 
 # MARK: - Constants
 
@@ -188,11 +190,7 @@ class ComposioToolSet:
         """
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'limit': limit}
-        if app is not None:
-            params['app'] = app
-        if use_case is not None:
-            params['useCase'] = use_case
+        params: dict[str, Any] = {'limit': limit, **without_none({'app': app, 'useCase': use_case})}
         payload: dict[str, Any] = self._client.get('/v1/actions', params=params).json()
         if raw:
             return payload
@@ -268,7 +266,7 @@ class ComposioToolSet:
             'input': input or {},
         }
         result: dict[str, Any] = self._client.post(
-            f'/v1/actions/{resolved_action_name}/execute',
+            f'/v1/actions/{segment(resolved_action_name)}/execute',
             json=payload,
         ).json()
         return result

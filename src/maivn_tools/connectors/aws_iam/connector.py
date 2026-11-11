@@ -16,6 +16,7 @@ from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
 from .._aws.sigv4 import SigV4Auth
+from ...runtime._payloads import as_dict, require, without_none
 
 # MARK: Constants
 
@@ -26,11 +27,6 @@ _NS_RE = re.compile(r'^\{[^}]*\}')
 
 
 # MARK: Coercion helpers
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    """Return ``value`` as a ``dict[str, Any]`` when it is a mapping, else ``{}``."""
-    return cast('dict[str, Any]', value) if isinstance(value, dict) else {}
 
 
 def _as_list(value: Any) -> list[Any] | None:
@@ -91,7 +87,7 @@ def _parse_xml_response(text: str) -> dict[str, Any]:
     parser.feed(text)
     root = parser.close()
     obj = _xml_element_to_obj(root)
-    body = _as_dict(obj)
+    body = as_dict(obj)
     return {_local_tag(root.tag): body}
 
 
@@ -105,7 +101,7 @@ def _coerce_named(candidate: Any, *, field: str, dict_keys: tuple[str, ...]) -> 
             raise ValueError(f'{field} is required')
         return candidate
     if isinstance(candidate, dict):
-        candidate_dict = _as_dict(candidate)
+        candidate_dict = as_dict(candidate)
         for key in dict_keys:
             value = candidate_dict.get(key)
             if isinstance(value, str) and value:
@@ -133,12 +129,12 @@ def _coerce_policy_arn(candidate: Any) -> str:
 
 
 def _users_from_response(payload: Any) -> list[Any]:
-    typed_payload = _as_dict(payload)
+    typed_payload = as_dict(payload)
     response: Any = (
         typed_payload.get('ListUsersResponse') or typed_payload.get('ListUsersResult') or {}
     )
     if isinstance(response, dict):
-        result = _as_dict(_as_dict(response).get('ListUsersResult') or response)
+        result = as_dict(as_dict(response).get('ListUsersResult') or response)
         users = _as_list(result.get('Users') or result.get('users'))
         if users is not None:
             return users
@@ -147,10 +143,10 @@ def _users_from_response(payload: Any) -> list[Any]:
 
 
 def _roles_from_response(payload: Any) -> list[Any]:
-    typed_payload = _as_dict(payload)
+    typed_payload = as_dict(payload)
     response: Any = typed_payload.get('ListRolesResponse') or {}
     if isinstance(response, dict):
-        result = _as_dict(_as_dict(response).get('ListRolesResult') or response)
+        result = as_dict(as_dict(response).get('ListRolesResult') or response)
         roles = _as_list(result.get('Roles') or result.get('roles'))
         if roles is not None:
             return roles
@@ -159,10 +155,10 @@ def _roles_from_response(payload: Any) -> list[Any]:
 
 
 def _policies_from_response(payload: Any) -> list[Any]:
-    typed_payload = _as_dict(payload)
+    typed_payload = as_dict(payload)
     response: Any = typed_payload.get('ListPoliciesResponse') or {}
     if isinstance(response, dict):
-        result = _as_dict(_as_dict(response).get('ListPoliciesResult') or response)
+        result = as_dict(as_dict(response).get('ListPoliciesResult') or response)
         policies = _as_list(result.get('Policies') or result.get('policies'))
         if policies is not None:
             return policies
@@ -206,8 +202,7 @@ class AmazonIAMToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_key or not secret_key:
-            raise ValueError('access_key and secret_key are required')
+        require(access_key=access_key, secret_key=secret_key)
         self.connection = connection
         self._client = HttpClient(
             base_url='https://iam.amazonaws.com',
@@ -263,11 +258,10 @@ class AmazonIAMToolSet:
             raise ValueError('max_items must be between 1 and 1000')
         if include_metadata:
             max_items = min(max_items, _SUMMARY_MAX)
-        params: dict[str, Any] = {'MaxItems': max_items}
-        if path_prefix is not None:
-            params['PathPrefix'] = path_prefix
-        if marker is not None:
-            params['Marker'] = marker
+        params: dict[str, Any] = {
+            'MaxItems': max_items,
+            **without_none({'PathPrefix': path_prefix, 'Marker': marker}),
+        }
         payload = self._call('ListUsers', params)
         if not include_metadata:
             return payload
@@ -276,7 +270,7 @@ class AmazonIAMToolSet:
         for index, raw_user in enumerate(users[:_SUMMARY_MAX], start=1):
             if not isinstance(raw_user, dict):
                 continue
-            user = _as_dict(raw_user)
+            user = as_dict(raw_user)
             summary: dict[str, Any] = {
                 'user_ref': f'user_{index}',
                 'user_name': user.get('UserName', user.get('user_name', '')),
@@ -315,13 +309,11 @@ class AmazonIAMToolSet:
         Returns the new user resource. Set ``permissions_boundary`` to
         cap the maximum permissions the user can have.
         """
-        if not user_name:
-            raise ValueError('user_name is required')
-        params: dict[str, Any] = {'UserName': user_name}
-        if path is not None:
-            params['Path'] = path
-        if permissions_boundary is not None:
-            params['PermissionsBoundary'] = permissions_boundary
+        require(user_name=user_name)
+        params: dict[str, Any] = {
+            'UserName': user_name,
+            **without_none({'Path': path, 'PermissionsBoundary': permissions_boundary}),
+        }
         return self._call('CreateUser', params)
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -357,11 +349,10 @@ class AmazonIAMToolSet:
             raise ValueError('max_items must be between 1 and 1000')
         if include_metadata:
             max_items = min(max_items, _SUMMARY_MAX)
-        params: dict[str, Any] = {'MaxItems': max_items}
-        if path_prefix is not None:
-            params['PathPrefix'] = path_prefix
-        if marker is not None:
-            params['Marker'] = marker
+        params: dict[str, Any] = {
+            'MaxItems': max_items,
+            **without_none({'PathPrefix': path_prefix, 'Marker': marker}),
+        }
         payload = self._call('ListRoles', params)
         if not include_metadata:
             return payload
@@ -370,7 +361,7 @@ class AmazonIAMToolSet:
         for index, raw_role in enumerate(roles[:_SUMMARY_MAX], start=1):
             if not isinstance(raw_role, dict):
                 continue
-            role = _as_dict(raw_role)
+            role = as_dict(raw_role)
             summary: dict[str, Any] = {
                 'role_ref': f'role_{index}',
                 'role_name': role.get('RoleName', ''),
@@ -410,18 +401,18 @@ class AmazonIAMToolSet:
         Returns the new role. ``assume_role_policy_document`` is a JSON
         string defining who can assume the role (the trust policy).
         """
-        if not role_name or not assume_role_policy_document:
-            raise ValueError('role_name and assume_role_policy_document are required')
+        require(role_name=role_name, assume_role_policy_document=assume_role_policy_document)
         params: dict[str, Any] = {
             'RoleName': role_name,
             'AssumeRolePolicyDocument': assume_role_policy_document,
+            **without_none(
+                {
+                    'Path': path,
+                    'Description': description,
+                    'MaxSessionDuration': max_session_duration,
+                }
+            ),
         }
-        if path is not None:
-            params['Path'] = path
-        if description is not None:
-            params['Description'] = description
-        if max_session_duration is not None:
-            params['MaxSessionDuration'] = max_session_duration
         return self._call('CreateRole', params)
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -476,7 +467,7 @@ class AmazonIAMToolSet:
         for index, raw_policy in enumerate(policies[:_SUMMARY_MAX], start=1):
             if not isinstance(raw_policy, dict):
                 continue
-            policy = _as_dict(raw_policy)
+            policy = as_dict(raw_policy)
             summary: dict[str, Any] = {
                 'policy_ref': f'policy_{index}',
                 'policy_name': policy.get('PolicyName', ''),
@@ -586,8 +577,7 @@ class AmazonIAMToolSet:
         Confirm with the user before calling.
         """
         name = _coerce_user_name(user_name)
-        if not access_key_id:
-            raise ValueError('access_key_id is required')
+        require(access_key_id=access_key_id)
         return self._call(
             'DeleteAccessKey',
             {'UserName': name, 'AccessKeyId': access_key_id},

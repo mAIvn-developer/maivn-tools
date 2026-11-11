@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import path_segments
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -46,8 +48,7 @@ class GeminiToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -79,17 +80,19 @@ class GeminiToolSet:
         """
         if not model or not contents:
             raise ValueError('model and contents must be non-empty')
-        body: dict[str, Any] = {'contents': contents}
-        if system_instruction is not None:
-            body['systemInstruction'] = system_instruction
-        if tools is not None:
-            body['tools'] = tools
-        if generation_config is not None:
-            body['generationConfig'] = generation_config
-        if safety_settings is not None:
-            body['safetySettings'] = safety_settings
+        body: dict[str, Any] = {
+            'contents': contents,
+            **without_none(
+                {
+                    'systemInstruction': system_instruction,
+                    'tools': tools,
+                    'generationConfig': generation_config,
+                    'safetySettings': safety_settings,
+                }
+            ),
+        }
         result: dict[str, Any] = self._client.post(
-            f'/v1beta/{model}:generateContent',
+            f'/v1beta/{path_segments(model)}:generateContent',
             json=body,
         ).json()
         return result
@@ -108,7 +111,7 @@ class GeminiToolSet:
         if not model or not contents:
             raise ValueError('model and contents must be non-empty')
         result: dict[str, Any] = self._client.post(
-            f'/v1beta/{model}:countTokens',
+            f'/v1beta/{path_segments(model)}:countTokens',
             json={'contents': contents},
         ).json()
         return result
@@ -134,13 +137,12 @@ class GeminiToolSet:
         """
         if not model or not content:
             raise ValueError('model and content must be non-empty')
-        body: dict[str, Any] = {'content': content}
-        if embed_content_config is not None:
-            body['embedContentConfig'] = embed_content_config
-        if task_type is not None:
-            body['taskType'] = task_type
+        body: dict[str, Any] = {
+            'content': content,
+            **without_none({'embedContentConfig': embed_content_config, 'taskType': task_type}),
+        }
         result: dict[str, Any] = self._client.post(
-            f'/v1beta/{model}:embedContent',
+            f'/v1beta/{path_segments(model)}:embedContent',
             json=body,
         ).json()
         return result
@@ -204,5 +206,5 @@ class GeminiToolSet:
         """
         if not model_name:
             raise ValueError('model_name must be a non-empty string')
-        result: dict[str, Any] = self._client.get(f'/v1beta/{model_name}').json()
+        result: dict[str, Any] = self._client.get(f'/v1beta/{path_segments(model_name)}').json()
         return result

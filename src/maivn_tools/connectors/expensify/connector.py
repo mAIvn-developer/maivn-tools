@@ -18,6 +18,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='expensify')
@@ -50,8 +51,7 @@ class ExpensifyToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not partner_user_id or not partner_user_secret:
-            raise ValueError('partner_user_id and partner_user_secret are required')
+        require(partner_user_id=partner_user_id, partner_user_secret=partner_user_secret)
         self.connection = connection
         self._partner_id = partner_user_id
         self._partner_secret = partner_user_secret
@@ -60,6 +60,7 @@ class ExpensifyToolSet:
             auth=NoAuth(),
             transport=transport,
             default_headers={'Accept': 'application/json'},
+            redact=(partner_user_secret,),
         )
 
     @property
@@ -200,11 +201,9 @@ class ExpensifyToolSet:
             raise ValueError('template_ftl must be a non-empty Freemarker template')
         if file_extension not in {'csv', 'pdf', 'xlsx'}:
             raise ValueError('file_extension must be csv/pdf/xlsx')
-        report_filters: dict[str, Any] = {}
-        if approved_after is not None:
-            report_filters['approvedAfter'] = approved_after
-        if approved_before is not None:
-            report_filters['approvedBefore'] = approved_before
+        report_filters: dict[str, Any] = without_none(
+            {'approvedAfter': approved_after, 'approvedBefore': approved_before}
+        )
         if policy_id is not None:
             report_filters['policyIDList'] = [policy_id]
         input_settings: dict[str, Any] = {

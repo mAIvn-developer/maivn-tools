@@ -13,12 +13,14 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_DATASOURCES_OUTPUT,
     LIST_PROJECTS_OUTPUT,
     LIST_VIEWS_FOR_WORKBOOK_OUTPUT,
     LIST_WORKBOOKS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 _API_VERSION = '3.24'
 
@@ -60,11 +62,10 @@ class TableauToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not server_url or not site_id or not auth_token:
-            raise ValueError('server_url, site_id, and auth_token are required')
+        require(server_url=server_url, site_id=site_id, auth_token=auth_token)
         self.connection = connection
-        self._site_id = site_id
-        self._api_version = api_version
+        self._site_id = segment(site_id)
+        self._api_version = segment(api_version)
         self._client = HttpClient(
             base_url=server_url.rstrip('/'),
             auth=ApiKeyAuth(auth_token, header='X-Tableau-Auth'),
@@ -204,7 +205,10 @@ class TableauToolSet:
         if isinstance(candidate, (list, tuple)):
             items = cast('list[Any] | tuple[Any, ...]', candidate)
             for item in items:
-                resolved = TableauToolSet._select_id(item, key=key)
+                try:
+                    resolved = TableauToolSet._select_id(item, key=key)
+                except ValueError:
+                    continue
                 if resolved:
                     return resolved
         raise ValueError(f'could not resolve {key} from input')
@@ -293,11 +297,8 @@ class TableauToolSet:
         params: dict[str, Any] = {
             'pageSize': page_size,
             'pageNumber': page_number,
+            **without_none({'filter': filter, 'sort': sort}),
         }
-        if filter is not None:
-            params['filter'] = filter
-        if sort is not None:
-            params['sort'] = sort
         payload: dict[str, Any] = self._client.get(
             self._site_path('/workbooks'), params=params
         ).json()
@@ -324,10 +325,9 @@ class TableauToolSet:
         ``list_workbooks(include_ids=True)``. The UUID is an internal
         handle and should not appear in final answers.
         """
-        if not workbook_id:
-            raise ValueError('workbook_id is required')
+        require(workbook_id=workbook_id)
         result: dict[str, Any] = self._client.get(
-            self._site_path(f'/workbooks/{workbook_id}')
+            self._site_path(f'/workbooks/{segment(workbook_id)}')
         ).json()
         return result
 
@@ -346,10 +346,9 @@ class TableauToolSet:
         ``include_ids=True``; set it only when a follow-up
         :meth:`query_view_data` call needs the view ID.
         """
-        if not workbook_id:
-            raise ValueError('workbook_id is required')
+        require(workbook_id=workbook_id)
         payload: dict[str, Any] = self._client.get(
-            self._site_path(f'/workbooks/{workbook_id}/views')
+            self._site_path(f'/workbooks/{segment(workbook_id)}/views')
         ).json()
         records = self._extract_records(payload, container_key='views', item_key='view')
         if records is None:
@@ -374,8 +373,7 @@ class TableauToolSet:
         ``view_id`` is the raw Tableau view UUID. ``max_age`` lets Tableau
         return cached results. Returns ``{"status", "format", "body"}``.
         """
-        if not view_id:
-            raise ValueError('view_id is required')
+        require(view_id=view_id)
         if format not in {'csv', 'data', 'excel', 'image', 'pdf'}:
             raise ValueError('invalid format')
         # Tableau's view-export path suffixes differ from the friendly format
@@ -385,7 +383,7 @@ class TableauToolSet:
         if max_age is not None:
             params['maxAge'] = max_age
         response = self._client.get(
-            self._site_path(f'/views/{view_id}/{suffix}'),
+            self._site_path(f'/views/{segment(view_id)}/{suffix}'),
             params=params or None,
         )
         return {
@@ -435,10 +433,9 @@ class TableauToolSet:
         Returns the new background job resource. Poll :meth:`get_job`
         to track completion.
         """
-        if not datasource_id:
-            raise ValueError('datasource_id is required')
+        require(datasource_id=datasource_id)
         result: dict[str, Any] = self._client.post(
-            self._site_path(f'/datasources/{datasource_id}/refresh'),
+            self._site_path(f'/datasources/{segment(datasource_id)}/refresh'),
             json={},
         ).json()
         return result
@@ -450,10 +447,9 @@ class TableauToolSet:
         Returns the new background job resource. Poll :meth:`get_job` to
         track completion.
         """
-        if not workbook_id:
-            raise ValueError('workbook_id is required')
+        require(workbook_id=workbook_id)
         result: dict[str, Any] = self._client.post(
-            self._site_path(f'/workbooks/{workbook_id}/refresh'),
+            self._site_path(f'/workbooks/{segment(workbook_id)}/refresh'),
             json={},
         ).json()
         return result
@@ -465,9 +461,10 @@ class TableauToolSet:
         Use this after :meth:`refresh_workbook` or :meth:`refresh_datasource`
         to track progress.
         """
-        if not job_id:
-            raise ValueError('job_id is required')
-        result: dict[str, Any] = self._client.get(self._site_path(f'/jobs/{job_id}')).json()
+        require(job_id=job_id)
+        result: dict[str, Any] = self._client.get(
+            self._site_path(f'/jobs/{segment(job_id)}')
+        ).json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -482,7 +479,7 @@ class TableauToolSet:
         resolved = self._select_id(workbook_id, key='workbook_id')
         if not resolved:
             raise ValueError('workbook_id is required')
-        response = self._client.delete(self._site_path(f'/workbooks/{resolved}'))
+        response = self._client.delete(self._site_path(f'/workbooks/{segment(resolved)}'))
         return {
             'workbook_id': resolved,
             'deleted': True,

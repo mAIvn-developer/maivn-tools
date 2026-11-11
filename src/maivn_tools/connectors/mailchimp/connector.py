@@ -13,11 +13,14 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_CAMPAIGNS_OUTPUT,
     LIST_LISTS_OUTPUT,
     LIST_MEMBERS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
+from ...runtime._urls import require_dns_label
 
 
 @toolset(prefix='mailchimp')
@@ -44,8 +47,7 @@ class MailchimpToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         dc = data_center
         if dc is None and '-' in api_key:
             dc = api_key.rsplit('-', 1)[-1]
@@ -53,7 +55,7 @@ class MailchimpToolSet:
             raise ValueError('data_center could not be inferred from api_key')
         self.connection = connection
         self._client = HttpClient(
-            base_url=f'https://{dc}.api.mailchimp.com',
+            base_url=f'https://{require_dns_label(dc, name="data_center")}.api.mailchimp.com',
             auth=BasicAuth('anystring', api_key),
             transport=transport,
             default_headers={'Accept': 'application/json'},
@@ -190,7 +192,7 @@ class MailchimpToolSet:
         """
         if not list_id:
             raise ValueError('list_id must be a non-empty string')
-        return self._client.get(f'/3.0/lists/{list_id}').json()
+        return self._client.get(f'/3.0/lists/{segment(list_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_MEMBERS_OUTPUT)
@@ -218,7 +220,7 @@ class MailchimpToolSet:
         if status is not None:
             params['status'] = status
         payload: dict[str, Any] = self._client.get(
-            f'/3.0/lists/{list_id}/members',
+            f'/3.0/lists/{segment(list_id)}/members',
             params=params,
         ).json()
         if include_raw:
@@ -254,13 +256,13 @@ class MailchimpToolSet:
         if not list_id or not email:
             raise ValueError('list_id and email must be non-empty')
         sub_hash = md5(email.lower().encode('utf-8')).hexdigest()
-        body: dict[str, Any] = {'email_address': email, 'status_if_new': status}
-        if merge_fields is not None:
-            body['merge_fields'] = merge_fields
-        if tags is not None:
-            body['tags'] = tags
+        body: dict[str, Any] = {
+            'email_address': email,
+            'status_if_new': status,
+            **without_none({'merge_fields': merge_fields, 'tags': tags}),
+        }
         return self._client.put(
-            f'/3.0/lists/{list_id}/members/{sub_hash}',
+            f'/3.0/lists/{segment(list_id)}/members/{segment(sub_hash)}',
             json=body,
         ).json()
 
@@ -274,7 +276,7 @@ class MailchimpToolSet:
         if not list_id or not email:
             raise ValueError('list_id and email must be non-empty')
         sub_hash = md5(email.lower().encode('utf-8')).hexdigest()
-        response = self._client.delete(f'/3.0/lists/{list_id}/members/{sub_hash}')
+        response = self._client.delete(f'/3.0/lists/{segment(list_id)}/members/{segment(sub_hash)}')
         return {'list_id': list_id, 'email': email, 'archived': True, 'status': response.status}
 
     # MARK: - Campaigns
@@ -337,7 +339,7 @@ class MailchimpToolSet:
         """
         if not campaign_id:
             raise ValueError('campaign_id must be a non-empty string')
-        response = self._client.post(f'/3.0/campaigns/{campaign_id}/actions/send')
+        response = self._client.post(f'/3.0/campaigns/{segment(campaign_id)}/actions/send')
         return {'id': campaign_id, 'sent': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -355,7 +357,7 @@ class MailchimpToolSet:
         if not campaign_id or not schedule_time:
             raise ValueError('campaign_id and schedule_time must be non-empty')
         response = self._client.post(
-            f'/3.0/campaigns/{campaign_id}/actions/schedule',
+            f'/3.0/campaigns/{segment(campaign_id)}/actions/schedule',
             json={'schedule_time': schedule_time},
         )
         return {'id': campaign_id, 'scheduled': True, 'status': response.status}
@@ -365,7 +367,7 @@ class MailchimpToolSet:
         """Permanently delete a campaign. Destructive — confirm with the user first."""
         if not campaign_id:
             raise ValueError('campaign_id must be a non-empty string')
-        self._client.delete(f'/3.0/campaigns/{campaign_id}')
+        self._client.delete(f'/3.0/campaigns/{segment(campaign_id)}')
         return {'id': campaign_id, 'deleted': True}
 
     # MARK: - Templates & reports
@@ -401,4 +403,4 @@ class MailchimpToolSet:
         """
         if not campaign_id:
             raise ValueError('campaign_id must be a non-empty string')
-        return self._client.get(f'/3.0/reports/{campaign_id}').json()
+        return self._client.get(f'/3.0/reports/{segment(campaign_id)}').json()

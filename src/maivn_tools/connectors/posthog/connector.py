@@ -13,11 +13,14 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._urls import require_hostname
 from .output_schemas import (
     LIST_EVENTS_OUTPUT,
     LIST_INSIGHTS_OUTPUT,
     LIST_PERSONS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 # PostHog Cloud uses region-specific, split hosts: the private management API
 # lives on ``{region}.posthog.com`` and event ingestion on the public
@@ -32,6 +35,17 @@ _INGESTION_HOST_BY_MANAGEMENT: dict[str, str] = {
 }
 # Current single-event ingestion path (``/capture/`` is a legacy alias).
 _CAPTURE_PATH = '/i/v0/e/'
+
+
+def _check_host(host: object) -> None:
+    """Refuse a ``host`` that is not a hostname with an optional port, so the
+    personal API key can never be sent to another origin (U06-D-c)."""
+    name: object = host
+    if isinstance(host, str) and ':' in host:
+        name, _, port = host.rpartition(':')
+        if not (port.isascii() and port.isdigit() and 0 < int(port) < 65536):
+            raise ValueError('host must be a bare hostname with an optional port')
+    require_hostname(name, name='host')
 
 
 @toolset(prefix='posthog')
@@ -71,10 +85,10 @@ class PostHogToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not personal_api_key or not project_id:
-            raise ValueError('personal_api_key and project_id are required')
+        require(personal_api_key=personal_api_key, project_id=project_id)
+        _check_host(host)
         self.connection = connection
-        self._project_id = project_id
+        self._project_id = segment(project_id)
         self._project_api_key = project_api_key
         # Ingestion goes to the paired public host for cloud regions; for
         # self-hosted instances the same host serves both surfaces.
@@ -184,19 +198,15 @@ class PostHogToolSet:
         connector. Posts to the public ingestion host
         (e.g. ``us.i.posthog.com``). Returns ``{"status": 1}`` on success.
         """
-        if not event or not distinct_id:
-            raise ValueError('event and distinct_id are required')
+        require(event=event, distinct_id=distinct_id)
         if not self._project_api_key:
             raise ValueError('project_api_key must be set to capture events')
         body: dict[str, Any] = {
             'api_key': self._project_api_key,
             'event': event,
             'distinct_id': distinct_id,
+            **without_none({'properties': properties, 'timestamp': timestamp}),
         }
-        if properties is not None:
-            body['properties'] = properties
-        if timestamp is not None:
-            body['timestamp'] = timestamp
         return self._client.post(f'{self._ingestion_base_url}{_CAPTURE_PATH}', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -219,15 +229,12 @@ class PostHogToolSet:
         IDs are omitted unless ``include_ids=True`` — they are internal
         handles. Pagination tokens (``next``) are preserved.
         """
-        params: dict[str, Any] = {'limit': limit}
-        if after is not None:
-            params['after'] = after
-        if before is not None:
-            params['before'] = before
-        if distinct_id is not None:
-            params['distinct_id'] = distinct_id
-        if event is not None:
-            params['event'] = event
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none(
+                {'after': after, 'before': before, 'distinct_id': distinct_id, 'event': event}
+            ),
+        }
         payload = cast(
             'dict[str, Any]',
             self._client.get(
@@ -295,9 +302,10 @@ class PostHogToolSet:
         ``list_insights(include_ids=True)``. The ID is an internal handle
         and should not appear in final answers.
         """
-        if not insight_id:
-            raise ValueError('insight_id is required')
-        return self._client.get(f'/api/projects/{self._project_id}/insights/{insight_id}/').json()
+        require(insight_id=insight_id)
+        return self._client.get(
+            f'/api/projects/{self._project_id}/insights/{segment(insight_id)}/'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def query_hogql(self, *, query: str) -> dict[str, Any]:
@@ -306,8 +314,7 @@ class PostHogToolSet:
         Best for "give me ``X`` aggregated by ``Y``" questions that don't
         match a saved insight. Returns ``{"results": [...], ...}``.
         """
-        if not query:
-            raise ValueError('query is required')
+        require(query=query)
         return self._client.post(
             f'/api/projects/{self._project_id}/query/',
             json={'query': {'kind': 'HogQLQuery', 'query': query}},
@@ -336,13 +343,12 @@ class PostHogToolSet:
         ``key`` is the public flag identifier code reads. Returns the
         created flag resource.
         """
-        if not key:
-            raise ValueError('key is required')
-        body: dict[str, Any] = {'key': key, 'active': active}
-        if name is not None:
-            body['name'] = name
-        if filters is not None:
-            body['filters'] = filters
+        require(key=key)
+        body: dict[str, Any] = {
+            'key': key,
+            'active': active,
+            **without_none({'name': name, 'filters': filters}),
+        }
         return self._client.post(
             f'/api/projects/{self._project_id}/feature_flags/', json=body
         ).json()
@@ -361,19 +367,12 @@ class PostHogToolSet:
         Provide ``flag_id`` (numeric) and any of ``active``/``filters``/
         ``name`` to update. Returns the updated flag resource.
         """
-        if not flag_id:
-            raise ValueError('flag_id is required')
-        body: dict[str, Any] = {}
-        if active is not None:
-            body['active'] = active
-        if filters is not None:
-            body['filters'] = filters
-        if name is not None:
-            body['name'] = name
+        require(flag_id=flag_id)
+        body: dict[str, Any] = without_none({'active': active, 'filters': filters, 'name': name})
         if not body:
             raise ValueError('at least one update field is required')
         return self._client.patch(
-            f'/api/projects/{self._project_id}/feature_flags/{flag_id}/',
+            f'/api/projects/{self._project_id}/feature_flags/{segment(flag_id)}/',
             json=body,
         ).json()
 
@@ -393,11 +392,10 @@ class PostHogToolSet:
         primary ``distinct_id``, and ``created_at``. Raw PostHog person
         IDs are omitted unless ``include_ids=True``.
         """
-        params: dict[str, Any] = {'limit': limit}
-        if search is not None:
-            params['search'] = search
-        if distinct_id is not None:
-            params['distinct_id'] = distinct_id
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'search': search, 'distinct_id': distinct_id}),
+        }
         payload = cast(
             'dict[str, Any]',
             self._client.get(

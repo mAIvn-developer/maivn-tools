@@ -13,6 +13,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -59,8 +60,7 @@ class BraveSearchToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -100,13 +100,13 @@ class BraveSearchToolSet:
         ``count`` is capped at 20.
         """
         capped_count = _cap_count(count, _MAX_WEB_RESULTS)
-        params: dict[str, Any] = {'count': capped_count, 'offset': offset}
-        if country is not None:
-            params['country'] = country
-        if search_lang is not None:
-            params['search_lang'] = search_lang
-        if freshness is not None:
-            params['freshness'] = freshness
+        params: dict[str, Any] = {
+            'count': capped_count,
+            'offset': offset,
+            **without_none(
+                {'country': country, 'search_lang': search_lang, 'freshness': freshness}
+            ),
+        }
         return self._search('/res/v1/web/search', q, params)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -148,11 +148,11 @@ class BraveSearchToolSet:
         capped at 200; ``safesearch`` defaults to ``"strict"``.
         """
         capped_count = _cap_count(count, _MAX_IMAGE_RESULTS)
-        params: dict[str, Any] = {'count': capped_count, 'safesearch': safesearch}
-        if country is not None:
-            params['country'] = country
-        if search_lang is not None:
-            params['search_lang'] = search_lang
+        params: dict[str, Any] = {
+            'count': capped_count,
+            'safesearch': safesearch,
+            **without_none({'country': country, 'search_lang': search_lang}),
+        }
         return self._search('/res/v1/images/search', q, params)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -174,13 +174,13 @@ class BraveSearchToolSet:
         ``count`` capped at 50.
         """
         capped_count = _cap_count(count, _MAX_VIDEO_RESULTS)
-        params: dict[str, Any] = {'count': capped_count, 'offset': offset}
-        if country is not None:
-            params['country'] = country
-        if search_lang is not None:
-            params['search_lang'] = search_lang
-        if freshness is not None:
-            params['freshness'] = freshness
+        params: dict[str, Any] = {
+            'count': capped_count,
+            'offset': offset,
+            **without_none(
+                {'country': country, 'search_lang': search_lang, 'freshness': freshness}
+            ),
+        }
         return self._search('/res/v1/videos/search', q, params)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

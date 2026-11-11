@@ -12,27 +12,16 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import coerce_resource_id
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_CUSTOMERS_OUTPUT,
     LIST_ORDERS_OUTPUT,
     LIST_PRODUCTS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
-
-
-def _coerce_resource_id(candidate: Any, *, field: str) -> str | int:
-    """Accept a dict from list/get or a raw ID and return the ID."""
-    if isinstance(candidate, dict):
-        mapping = cast(dict[str, Any], candidate)
-        for key in (field, 'id'):
-            value: Any = mapping.get(key)
-            if isinstance(value, str | int) and value:
-                return value
-    if isinstance(candidate, str | int) and candidate:
-        return candidate
-    type_name = type(cast(object, candidate)).__name__
-    raise ValueError(f'{field} is required (got: {type_name})')
 
 
 # MARK: ToolSet
@@ -63,8 +52,7 @@ class WooCommerceToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not site_url or not consumer_key or not consumer_secret:
-            raise ValueError('site_url, consumer_key, and consumer_secret are required')
+        require(site_url=site_url, consumer_key=consumer_key, consumer_secret=consumer_secret)
         self.connection = connection
         self._client = HttpClient(
             base_url=site_url.rstrip('/'),
@@ -168,11 +156,11 @@ class WooCommerceToolSet:
         """
         if per_page < 1 or per_page > 100:
             raise ValueError('per_page must be between 1 and 100')
-        params: dict[str, Any] = {'per_page': per_page, 'page': page}
-        if search is not None:
-            params['search'] = search
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = {
+            'per_page': per_page,
+            'page': page,
+            **without_none({'search': search, 'status': status}),
+        }
         payload: Any = self._client.get(
             '/wp-json/wc/v3/products',
             params=params,
@@ -198,9 +186,8 @@ class WooCommerceToolSet:
         Use after ``list_products(include_ids=True)`` for description,
         variations, images, and metadata.
         """
-        if not product_id:
-            raise ValueError('product_id is required')
-        return self._client.get(f'/wp-json/wc/v3/products/{product_id}').json()
+        require(product_id=product_id)
+        return self._client.get(f'/wp-json/wc/v3/products/{segment(product_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_product(self, product: dict[str, Any]) -> dict[str, Any]:
@@ -225,9 +212,9 @@ class WooCommerceToolSet:
         """
         if not fields:
             raise ValueError('fields must be non-empty')
-        resolved_id = _coerce_resource_id(product_id, field='product_id')
+        resolved_id = coerce_resource_id(product_id, field='product_id')
         return self._client.put(
-            f'/wp-json/wc/v3/products/{resolved_id}',
+            f'/wp-json/wc/v3/products/{segment(resolved_id)}',
             json=fields,
         ).json()
 
@@ -241,9 +228,9 @@ class WooCommerceToolSet:
         """
         if product_id in (None, '', 0):
             raise ValueError('product_id is required')
-        resolved_id = _coerce_resource_id(product_id, field='product_id')
+        resolved_id = coerce_resource_id(product_id, field='product_id')
         return self._client.delete(
-            f'/wp-json/wc/v3/products/{resolved_id}',
+            f'/wp-json/wc/v3/products/{segment(resolved_id)}',
             params={'force': str(force).lower()},
         ).json()
 
@@ -268,11 +255,11 @@ class WooCommerceToolSet:
         """
         if per_page < 1 or per_page > 100:
             raise ValueError('per_page must be between 1 and 100')
-        params: dict[str, Any] = {'per_page': per_page, 'page': page}
-        if status is not None:
-            params['status'] = status
-        if customer is not None:
-            params['customer'] = customer
+        params: dict[str, Any] = {
+            'per_page': per_page,
+            'page': page,
+            **without_none({'status': status, 'customer': customer}),
+        }
         payload: Any = self._client.get(
             '/wp-json/wc/v3/orders',
             params=params,
@@ -312,9 +299,9 @@ class WooCommerceToolSet:
         """
         if not fields:
             raise ValueError('fields must be non-empty')
-        resolved_id = _coerce_resource_id(order_id, field='order_id')
+        resolved_id = coerce_resource_id(order_id, field='order_id')
         return self._client.put(
-            f'/wp-json/wc/v3/orders/{resolved_id}',
+            f'/wp-json/wc/v3/orders/{segment(resolved_id)}',
             json=fields,
         ).json()
 

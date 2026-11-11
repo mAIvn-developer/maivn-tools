@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -89,8 +91,7 @@ class PineconeToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._control = HttpClient(
             base_url=control_plane_url.rstrip('/'),
@@ -176,7 +177,7 @@ class PineconeToolSet:
         resolved = _coerce_name(name, key='name')
         if not resolved:
             raise ValueError('name is required')
-        return self._control.get(f'/indexes/{resolved}').json()
+        return self._control.get(f'/indexes/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_index(
@@ -220,7 +221,7 @@ class PineconeToolSet:
         resolved = _coerce_name(name, key='name')
         if not resolved:
             raise ValueError('name is required')
-        response = self._control.delete(f'/indexes/{resolved}')
+        response = self._control.delete(f'/indexes/{segment(resolved)}')
         return {'name': resolved, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -282,15 +283,8 @@ class PineconeToolSet:
             'topK': top_k,
             'includeValues': include_values,
             'includeMetadata': include_metadata,
+            **without_none({'vector': vector, 'id': id, 'namespace': namespace, 'filter': filter}),
         }
-        if vector is not None:
-            body['vector'] = vector
-        if id is not None:
-            body['id'] = id
-        if namespace is not None:
-            body['namespace'] = namespace
-        if filter is not None:
-            body['filter'] = filter
         return self._require_data().post('/query', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -330,13 +324,10 @@ class PineconeToolSet:
         """
         if not ids and not delete_all and not filter:
             raise ValueError('Provide ids, filter, or delete_all=True')
-        body: dict[str, Any] = {'deleteAll': delete_all}
-        if ids is not None:
-            body['ids'] = ids
-        if namespace is not None:
-            body['namespace'] = namespace
-        if filter is not None:
-            body['filter'] = filter
+        body: dict[str, Any] = {
+            'deleteAll': delete_all,
+            **without_none({'ids': ids, 'namespace': namespace, 'filter': filter}),
+        }
         return self._require_data().post('/vectors/delete', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -354,13 +345,9 @@ class PineconeToolSet:
         ID). At least one of ``values`` or ``set_metadata`` should be
         provided.
         """
-        if not id:
-            raise ValueError('id is required')
-        body: dict[str, Any] = {'id': id}
-        if values is not None:
-            body['values'] = values
-        if set_metadata is not None:
-            body['setMetadata'] = set_metadata
-        if namespace is not None:
-            body['namespace'] = namespace
+        require(id=id)
+        body: dict[str, Any] = {
+            'id': id,
+            **without_none({'values': values, 'setMetadata': set_metadata, 'namespace': namespace}),
+        }
         return self._require_data().post('/vectors/update', json=body).json()

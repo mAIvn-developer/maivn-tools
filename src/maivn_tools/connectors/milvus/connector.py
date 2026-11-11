@@ -14,6 +14,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
 
@@ -78,8 +79,7 @@ class MilvusToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not base_url:
-            raise ValueError('base_url is required')
+        require(base_url=base_url)
         self.connection = connection
         self._db = db_name
         auth = BearerTokenAuth(token) if token else NoAuth()
@@ -220,8 +220,7 @@ class MilvusToolSet:
         Each row in ``data`` is a dict of field values. Returns the
         Milvus status response including ``insertCount``.
         """
-        if not collection_name or not data:
-            raise ValueError('collection_name and data are required')
+        require(collection_name=collection_name, data=data)
         body: dict[str, Any] = {
             'collectionName': collection_name,
             'data': data,
@@ -242,8 +241,7 @@ class MilvusToolSet:
         partition_name: str | None = None,
     ) -> dict[str, Any]:
         """Upsert entities (insert or update by primary key)."""
-        if not collection_name or not data:
-            raise ValueError('collection_name and data are required')
+        require(collection_name=collection_name, data=data)
         body: dict[str, Any] = {
             'collectionName': collection_name,
             'data': data,
@@ -275,20 +273,16 @@ class MilvusToolSet:
         [[{"id": ..., "distance": ..., "entity": {...}}, ...]]}``. The
         ``id`` is the entity primary key the agent needs to fetch back.
         """
-        if not collection_name or not data:
-            raise ValueError('collection_name and data are required')
+        require(collection_name=collection_name, data=data)
         body: dict[str, Any] = {
             'collectionName': collection_name,
             'data': data,
             'limit': limit,
             'annsField': anns_field,
+            **without_none(
+                {'filter': filter, 'outputFields': output_fields, 'partitionNames': partition_names}
+            ),
         }
-        if filter is not None:
-            body['filter'] = filter
-        if output_fields is not None:
-            body['outputFields'] = output_fields
-        if partition_names is not None:
-            body['partitionNames'] = partition_names
         return self._client.post(
             '/v2/vectordb/entities/search',
             json=self._attach_db(body),
@@ -307,16 +301,12 @@ class MilvusToolSet:
 
         Use this to hydrate full entity records after :meth:`search`.
         """
-        if not collection_name or not ids:
-            raise ValueError('collection_name and ids are required')
+        require(collection_name=collection_name, ids=ids)
         body: dict[str, Any] = {
             'collectionName': collection_name,
             'id': ids,
+            **without_none({'outputFields': output_fields, 'partitionNames': partition_names}),
         }
-        if output_fields is not None:
-            body['outputFields'] = output_fields
-        if partition_names is not None:
-            body['partitionNames'] = partition_names
         return self._client.post(
             '/v2/vectordb/entities/get',
             json=self._attach_db(body),
@@ -337,8 +327,7 @@ class MilvusToolSet:
         Best tool for non-vector filtering (e.g. ``filter="category ==
         'invoices' and year > 2020"``). Returns ``{"data": [...]}``.
         """
-        if not collection_name or not filter:
-            raise ValueError('collection_name and filter are required')
+        require(collection_name=collection_name, filter=filter)
         body: dict[str, Any] = {
             'collectionName': collection_name,
             'filter': filter,
@@ -366,17 +355,13 @@ class MilvusToolSet:
         Destructive and not reversible. Provide either ``filter`` or
         ``ids``. Confirm with the user before bulk deletion.
         """
-        if not collection_name:
-            raise ValueError('collection_name is required')
+        require(collection_name=collection_name)
         if not filter and not ids:
             raise ValueError('Provide filter or ids')
-        body: dict[str, Any] = {'collectionName': collection_name}
-        if filter is not None:
-            body['filter'] = filter
-        if ids is not None:
-            body['id'] = ids
-        if partition_name is not None:
-            body['partitionName'] = partition_name
+        body: dict[str, Any] = {
+            'collectionName': collection_name,
+            **without_none({'filter': filter, 'id': ids, 'partitionName': partition_name}),
+        }
         return self._client.post(
             '/v2/vectordb/entities/delete',
             json=self._attach_db(body),
@@ -394,8 +379,7 @@ class MilvusToolSet:
         Partitions logically group entities and enable per-partition
         search.
         """
-        if not collection_name or not partition_name:
-            raise ValueError('collection_name and partition_name are required')
+        require(collection_name=collection_name, partition_name=partition_name)
         return self._client.post(
             '/v2/vectordb/partitions/create',
             json=self._attach_db(

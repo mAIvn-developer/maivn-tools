@@ -18,16 +18,21 @@ The runtime separates two concerns:
 
 from __future__ import annotations
 
+import builtins
+import contextvars
 import json as _json
+import re
+import socket
+import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, override
+from typing import Any, cast, override
 
 from ..auth.base import AuthStrategy, NoAuth
 from .errors import (
@@ -44,6 +49,16 @@ from .retries import RetryPolicy
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_USER_AGENT = 'maivn-tools/0.1'
+# Methods whose repetition has the effect of one request (RFC 9110 idempotent methods).
+_REPLAY_SAFE_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE'})
+# Failures raised before any byte of the request left: name lookup, refused
+# connection, failed certificate check in the TLS handshake.
+_NOT_SENT_ERRORS = (socket.gaierror, ConnectionRefusedError, ssl.SSLCertVerificationError)
+# Set once the current send has received any response (a redirect is one): from then on
+# the request has reached the provider, whatever a later hop fails with.
+_RESPONSE_SEEN: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    'maivn_tools_response_seen', default=False
+)
 
 # MARK: Request / response models
 
@@ -137,6 +152,7 @@ class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
         headers: Any,
         newurl: str,
     ) -> urllib.request.Request | None:
+        _RESPONSE_SEEN.set(True)
         source = urllib.parse.urlsplit(req.full_url)
         target = urllib.parse.urlsplit(newurl)
         source_origin = (
@@ -193,6 +209,15 @@ class UrllibTransport(HttpTransport):
         )
         timeout = request.timeout if request.timeout is not None else DEFAULT_TIMEOUT_SECONDS
 
+        seen = _RESPONSE_SEEN.set(False)
+        try:
+            return self._open(urllib_request, timeout, url)
+        finally:
+            _RESPONSE_SEEN.reset(seen)
+
+    def _open(
+        self, urllib_request: urllib.request.Request, timeout: float, url: str
+    ) -> HttpResponse:
         try:
             with self._opener.open(urllib_request, timeout=timeout) as resp:
                 return HttpResponse(
@@ -212,11 +237,20 @@ class UrllibTransport(HttpTransport):
             reason = getattr(exc, 'reason', exc)
             if 'timed out' in str(reason).lower():
                 raise TimeoutError(f'Request to {url} timed out') from exc
-            raise TransportError(f'Request to {url} failed: {reason}') from exc
+            raise TransportError(
+                f'Request to {url} failed: {reason}',
+                request_sent=_RESPONSE_SEEN.get() or not isinstance(reason, _NOT_SENT_ERRORS),
+            ) from exc
         except TimeoutError:
             raise
+        except builtins.TimeoutError as exc:
+            # A socket read timeout (an OSError) is still a timeout to callers.
+            raise TimeoutError(f'Request to {url} timed out') from exc
         except OSError as exc:
-            raise TransportError(f'Request to {url} failed: {exc}') from exc
+            raise TransportError(
+                f'Request to {url} failed: {exc}',
+                request_sent=_RESPONSE_SEEN.get() or not isinstance(exc, _NOT_SENT_ERRORS),
+            ) from exc
 
 
 # MARK: Client
@@ -237,6 +271,15 @@ class HttpClient:
         timeout: Default timeout in seconds for outgoing requests.
         user_agent: ``User-Agent`` to send when no override is supplied.
         sleep: Sleep function. Overridable for tests.
+        redact: Secret values the connector puts in URLs itself (a token in
+            the path). Errors raised by the client never contain them, nor the
+            query-parameter values the auth strategy adds.
+        idempotency_header: Header the provider honors as an idempotency
+            key (``Idempotency-Key`` for Stripe and Mastodon). GET, HEAD,
+            OPTIONS, PUT and DELETE are retried; any other method is retried
+            only when it carries this header, or when the transport failed
+            before sending it. A POST that may have taken effect is never
+            sent twice.
     """
 
     def __init__(
@@ -251,6 +294,8 @@ class HttpClient:
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         user_agent: str = DEFAULT_USER_AGENT,
         sleep: Callable[[float], object] = time.sleep,
+        redact: Iterable[str] = (),
+        idempotency_header: str | None = None,
     ) -> None:
         self._base_url = base_url.rstrip('/') if base_url else None
         self._transport = transport or UrllibTransport()
@@ -261,6 +306,13 @@ class HttpClient:
         self._default_headers.setdefault('User-Agent', user_agent)
         self._timeout = timeout
         self._sleep = sleep
+        self._redact = tuple(value for value in redact if value)
+        self._idempotency_header = idempotency_header
+
+    @property
+    def idempotency_header(self) -> str | None:
+        """Return the idempotency header the connector declared, if any."""
+        return self._idempotency_header
 
     @property
     def auth(self) -> AuthStrategy:
@@ -302,10 +354,25 @@ class HttpClient:
             data=data,
             timeout=timeout if timeout is not None else self._timeout,
         )
+        supplied = dict(request.params)
         applied = self._auth.apply(request.to_dict())
         request.headers = dict(applied.get('headers') or {})
         request.params = dict(applied.get('params') or {})
-        return self._send_with_retry(request)
+        # Query parameters the auth strategy added carry credentials.
+        secrets = (
+            *self._redact,
+            *(
+                str(value)
+                for key, value in request.params.items()
+                if value and (key not in supplied or supplied[key] != value)
+            ),
+        )
+        try:
+            return self._send_with_retry(request)
+        except Exception as error:
+            # Any exception can quote the URL (http.client.InvalidURL does).
+            _redact_error(error, secrets)
+            raise
 
     def get(self, path: str, **kwargs: Any) -> HttpResponse:
         return self.request('GET', path, **kwargs)
@@ -333,14 +400,27 @@ class HttpClient:
             return f'{self._base_url}{path}'
         return f'{self._base_url}/{path}'
 
+    def _replay_safe(self, request: HttpRequest) -> bool:
+        """Return True when sending ``request`` again cannot repeat its effect."""
+        if request.method.upper() in _REPLAY_SAFE_METHODS:
+            return True
+        if self._idempotency_header is None:
+            return False
+        wanted = self._idempotency_header.lower()
+        return any(
+            key.lower() == wanted and value.strip() for key, value in request.headers.items()
+        )
+
     def _send_with_retry(self, request: HttpRequest) -> HttpResponse:
+        replay_safe = self._replay_safe(request)
         attempt = 1
         while True:
             self._await_rate_limit()
             try:
                 response = self._transport.send(request)
             except ConnectorError as exc:
-                if not self._retry.should_retry(attempt, exc):
+                unsent = isinstance(exc, TransportError) and not exc.request_sent
+                if not (replay_safe or unsent) or not self._retry.should_retry(attempt, exc):
                     raise
                 self._sleep(self._retry.backoff_seconds(attempt))
                 attempt += 1
@@ -350,7 +430,8 @@ class HttpClient:
                 return response
 
             error = self._build_error(response)
-            if not self._retry.should_retry(attempt, error):
+            # A response means the request arrived: replay it only when that is safe.
+            if not replay_safe or not self._retry.should_retry(attempt, error):
                 raise error
 
             retry_after: float | None = None
@@ -384,6 +465,67 @@ class HttpClient:
 
 
 # MARK: Helpers
+
+_REDACTED = '[REDACTED]'
+
+
+def _secret_pattern(secret: str) -> str:
+    """Match ``secret`` however a URL encoder wrote it.
+
+    Each character may appear literally or as its UTF-8 percent-escapes in
+    either case, and a space also as ``+``, so ``quote``, ``quote_plus``,
+    partial or mixed encodings and lower-case escapes all match.
+    """
+    parts: list[str] = []
+    for character in secret:
+        escaped = ''.join(
+            '%' + ''.join(f'[{digit.upper()}{digit.lower()}]' for digit in f'{byte:02X}')
+            for byte in character.encode('utf-8')
+        )
+        options = [re.escape(character), escaped]
+        if character == ' ':
+            options.append(r'\+')
+        parts.append(f'(?:{"|".join(options)})')
+    return ''.join(parts)
+
+
+def _redact_error(error: BaseException, secrets: Sequence[str]) -> None:
+    """Replace every secret, in any URL encoding, in the error and its causes.
+
+    Covers the message arguments, a ``ConnectorError``'s ``detail``, and every
+    exception in the ``__cause__``/``__context__`` chain.
+    """
+    unique = sorted({secret for secret in secrets if secret}, key=len, reverse=True)
+    if not unique:
+        return
+    pattern = re.compile('|'.join(_secret_pattern(secret) for secret in unique))
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            return pattern.sub(_REDACTED, value)
+        if isinstance(value, dict):
+            return {key: clean(item) for key, item in cast('dict[Any, Any]', value).items()}
+        if isinstance(value, list | tuple):
+            items = [clean(item) for item in cast('list[Any] | tuple[Any, ...]', value)]
+            return items if isinstance(value, list) else tuple(items)
+        return value
+
+    seen: set[int] = set()
+    current: BaseException | None = error
+    pending: list[BaseException] = []
+    while current is not None or pending:
+        if current is None:
+            current = pending.pop()
+        if id(current) in seen:
+            current = None
+            continue
+        seen.add(id(current))
+        current.args = tuple(clean(argument) for argument in current.args)
+        if isinstance(current, ConnectorError):
+            current.detail = clean(current.detail)
+        if current.__context__ is not None and current.__context__ is not current.__cause__:
+            pending.append(current.__context__)
+        current = current.__cause__
 
 
 def _summarize_body(response: HttpResponse) -> str:

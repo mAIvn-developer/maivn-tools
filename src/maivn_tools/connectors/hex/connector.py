@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_PROJECTS_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='hex')
@@ -44,8 +46,7 @@ class HexToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_token:
-            raise ValueError('api_token is required')
+        require(api_token=api_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -147,9 +148,8 @@ class HexToolSet:
         ``list_projects(include_ids=True)``. The ID is an internal handle
         and should not appear in final answers.
         """
-        if not project_id:
-            raise ValueError('project_id is required')
-        return self._client.get(f'/api/v1/projects/{project_id}').json()
+        require(project_id=project_id)
+        return self._client.get(f'/api/v1/projects/{segment(project_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def run_project(
@@ -166,16 +166,12 @@ class HexToolSet:
         :meth:`get_run_status`. Set ``update_published_results=True`` to
         publish the result of this run.
         """
-        if not project_id:
-            raise ValueError('project_id is required')
+        require(project_id=project_id)
         body: dict[str, Any] = {
             'updatePublishedResults': update_published_results,
+            **without_none({'inputParams': input_params, 'notifications': notifications}),
         }
-        if input_params is not None:
-            body['inputParams'] = input_params
-        if notifications is not None:
-            body['notifications'] = notifications
-        return self._client.post(f'/api/v1/projects/{project_id}/runs', json=body).json()
+        return self._client.post(f'/api/v1/projects/{segment(project_id)}/runs', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_run_status(
@@ -189,9 +185,10 @@ class HexToolSet:
         Use after :meth:`run_project` to poll. Returns ``{"status": ...,
         "startTime": ..., "endTime": ..., ...}``.
         """
-        if not project_id or not run_id:
-            raise ValueError('project_id and run_id are required')
-        return self._client.get(f'/api/v1/projects/{project_id}/runs/{run_id}').json()
+        require(project_id=project_id, run_id=run_id)
+        return self._client.get(
+            f'/api/v1/projects/{segment(project_id)}/runs/{segment(run_id)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_project_runs(
@@ -207,12 +204,13 @@ class HexToolSet:
         Returns the raw Hex run-list payload. Use ``status_filter`` to
         narrow by ``"OK"``, ``"ERRORED"``, ``"KILLED"``, etc.
         """
-        if not project_id:
-            raise ValueError('project_id is required')
+        require(project_id=project_id)
         params: dict[str, Any] = {'limit': limit, 'offset': offset}
         if status_filter is not None:
             params['statusFilter'] = status_filter
-        return self._client.get(f'/api/v1/projects/{project_id}/runs', params=params).json()
+        return self._client.get(
+            f'/api/v1/projects/{segment(project_id)}/runs', params=params
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def cancel_run(
@@ -226,7 +224,8 @@ class HexToolSet:
         Destructive — confirm with the user before calling. Returns
         ``{"run_id": ..., "cancelled": True, "status": <http_status>}``.
         """
-        if not project_id or not run_id:
-            raise ValueError('project_id and run_id are required')
-        response = self._client.delete(f'/api/v1/projects/{project_id}/runs/{run_id}')
+        require(project_id=project_id, run_id=run_id)
+        response = self._client.delete(
+            f'/api/v1/projects/{segment(project_id)}/runs/{segment(run_id)}'
+        )
         return {'run_id': run_id, 'cancelled': True, 'status': response.status}

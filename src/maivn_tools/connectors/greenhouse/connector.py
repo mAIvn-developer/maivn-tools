@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_CANDIDATES_OUTPUT, LIST_JOBS_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='greenhouse')
@@ -46,8 +48,7 @@ class GreenhouseToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._on_behalf_of = on_behalf_of
         self._client = HttpClient(
@@ -200,9 +201,8 @@ class GreenhouseToolSet:
         ``list_jobs(include_ids=True)``. The ID is an internal handle and
         should not appear in final answers.
         """
-        if not job_id:
-            raise ValueError('job_id is required')
-        return self._client.get(f'/v1/jobs/{job_id}').json()
+        require(job_id=job_id)
+        return self._client.get(f'/v1/jobs/{segment(job_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_CANDIDATES_OUTPUT)
@@ -224,13 +224,11 @@ class GreenhouseToolSet:
         application date. Raw Greenhouse candidate IDs are omitted unless
         ``include_ids=True``.
         """
-        params: dict[str, Any] = {'per_page': per_page, 'page': page}
-        if email is not None:
-            params['email'] = email
-        if updated_after is not None:
-            params['updated_after'] = updated_after
-        if job_id is not None:
-            params['job_id'] = job_id
+        params: dict[str, Any] = {
+            'per_page': per_page,
+            'page': page,
+            **without_none({'email': email, 'updated_after': updated_after, 'job_id': job_id}),
+        }
         payload: object = self._client.get('/v1/candidates', params=params).json()
         if not isinstance(payload, list):
             return cast('dict[str, Any]', payload)
@@ -251,9 +249,8 @@ class GreenhouseToolSet:
         ``candidate_id`` is the raw Greenhouse candidate ID. The ID is an
         internal handle and should not appear in final answers.
         """
-        if not candidate_id:
-            raise ValueError('candidate_id is required')
-        return self._client.get(f'/v1/candidates/{candidate_id}').json()
+        require(candidate_id=candidate_id)
+        return self._client.get(f'/v1/candidates/{segment(candidate_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_candidate(self, candidate: dict[str, Any]) -> dict[str, Any]:
@@ -285,11 +282,11 @@ class GreenhouseToolSet:
         Optionally filter by ``job_id`` and ``status`` (``active``/
         ``hired``/``rejected``).
         """
-        params: dict[str, Any] = {'per_page': per_page, 'page': page}
-        if job_id is not None:
-            params['job_id'] = job_id
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = {
+            'per_page': per_page,
+            'page': page,
+            **without_none({'job_id': job_id, 'status': status}),
+        }
         return self._client.get('/v1/applications', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -304,10 +301,9 @@ class GreenhouseToolSet:
         ``application_id`` and ``from_stage_id`` are both Greenhouse IDs.
         Requires ``on_behalf_of``.
         """
-        if not application_id or not from_stage_id:
-            raise ValueError('application_id and from_stage_id are required')
+        require(application_id=application_id, from_stage_id=from_stage_id)
         return self._client.post(
-            f'/v1/applications/{application_id}/advance',
+            f'/v1/applications/{segment(application_id)}/advance',
             json={'from_stage_id': from_stage_id},
             headers=self._write_headers(),
         ).json()
@@ -328,13 +324,12 @@ class GreenhouseToolSet:
         Confirm with the user before calling.
         """
         resolved = self._select_application_id(application_id)
-        if not rejection_reason_id:
-            raise ValueError('rejection_reason_id is required')
+        require(rejection_reason_id=rejection_reason_id)
         body: dict[str, Any] = {'rejection_reason_id': rejection_reason_id}
         if notes is not None:
             body['notes'] = notes
         return self._client.post(
-            f'/v1/applications/{resolved}/reject',
+            f'/v1/applications/{segment(resolved)}/reject',
             json=body,
             headers=self._write_headers(),
         ).json()
@@ -356,7 +351,7 @@ class GreenhouseToolSet:
         """
         params: dict[str, Any] = {'per_page': per_page, 'page': page}
         if application_id is not None:
-            path = f'/v1/applications/{application_id}/scorecards'
+            path = f'/v1/applications/{segment(application_id)}/scorecards'
         else:
             path = '/v1/scorecards'
         return self._client.get(path, params=params).json()
@@ -378,7 +373,7 @@ class GreenhouseToolSet:
         """
         params: dict[str, Any] = {'per_page': per_page, 'page': page}
         if application_id is not None:
-            path = f'/v1/applications/{application_id}/offers'
+            path = f'/v1/applications/{segment(application_id)}/offers'
         else:
             path = '/v1/offers'
         return self._client.get(path, params=params).json()

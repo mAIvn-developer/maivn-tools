@@ -12,6 +12,9 @@ from typing import Any, Protocol, cast
 
 from maivn import tool_output, toolify, toolset
 
+from .._sql import check_read_only_sql, is_plain_identifier
+from .._rows import paginate_summary
+from .._rows import row_as_tuple
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from .output_schemas import (
@@ -29,7 +32,9 @@ from .output_schemas import (
 # MARK: Constants
 
 _FORBIDDEN_KEYWORDS = re.compile(
-    r'\b(insert|update|delete|drop|alter|create|replace|truncate|grant|revoke|rename|set)\b',
+    # INTO/OUTFILE/DUMPFILE write server files or tables; LOAD_FILE reads server files.
+    r'\b(insert|update|delete|drop|alter|create|replace|truncate|grant|revoke|rename|set'
+    r'|into|outfile|dumpfile|load_file)\b',
     re.IGNORECASE,
 )
 
@@ -64,38 +69,16 @@ MySQLConnectionFactory = Callable[[], MySQLConnection]
 # MARK: SQL helpers
 
 
-def _is_safe_identifier(name: str) -> bool:
-    """Allow only plain SQL identifiers (no backticks/dots/whitespace).
-
-    ``sample_table``/``count_rows`` interpolate ``schema``/``name`` into
-    backtick-quoted identifiers; an embedded backtick could break out and
-    inject SQL. Restrict to the same strict shape the sqlite connector
-    enforces; exotic identifiers can go through ``run_query`` with quoting.
-    """
-    return bool(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name))
+_READ_STATEMENTS = frozenset({'select', 'with', 'explain', 'describe', 'desc', 'show'})
 
 
-def _validate_read_only_sql(sql: str) -> None:
-    if not sql or not sql.strip():
-        raise ValueError('sql must be a non-empty string')
-    stripped = sql.strip().rstrip(';')
-    if ';' in stripped:
-        raise ValueError('Compound statements are not allowed')
-    first_word = stripped.split(None, 1)[0].lower()
-    if first_word not in {'select', 'with', 'explain', 'describe', 'desc', 'show'}:
-        raise ValueError('Only read statements (SELECT/WITH/EXPLAIN/DESCRIBE/SHOW) are allowed')
-    if _FORBIDDEN_KEYWORDS.search(stripped):
-        raise ValueError('Query contains a forbidden mutation keyword')
-
-
-def _row_as_tuple(row: Any) -> tuple[Any, ...]:
-    if isinstance(row, tuple):
-        return cast(tuple[Any, ...], row)
-    if isinstance(row, list):
-        return tuple(cast(list[Any], row))
-    if isinstance(row, dict):
-        return tuple(cast(dict[Any, Any], row).values())
-    return tuple(row)
+def _validate_read_only_sql(sql: object) -> None:
+    check_read_only_sql(
+        sql,
+        forbidden=_FORBIDDEN_KEYWORDS,
+        statements=_READ_STATEMENTS,
+        statements_message='Only read statements (SELECT/WITH/EXPLAIN/DESCRIBE/SHOW) are allowed',
+    )
 
 
 def _run_select(
@@ -107,8 +90,10 @@ def _run_select(
     with closing(connection) as conn, closing(conn.cursor()) as cur:
         try:
             cur.execute('SET SESSION TRANSACTION READ ONLY')
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as error:
+            # Without the read-only session the keyword filter is the only guard.
+            message = 'could not start a read-only session; the query was not run'
+            raise RuntimeError(message) from error
         if params is None:
             cur.execute(sql)
         else:
@@ -118,7 +103,7 @@ def _run_select(
         rows_slice = fetched[:row_limit]
         columns = [desc[0] for desc in cur.description] if cur.description else []
         rows = (
-            [dict(zip(columns, _row_as_tuple(row), strict=False)) for row in rows_slice]
+            [dict(zip(columns, row_as_tuple(row), strict=False)) for row in rows_slice]
             if columns
             else []
         )
@@ -127,28 +112,6 @@ def _run_select(
         'rows': rows,
         'row_count': len(rows),
         'truncated': truncated,
-    }
-
-
-def _paginate_summary(
-    rows: list[dict[str, Any]],
-    *,
-    key: str,
-    ref_prefix: str,
-    max_results: int,
-) -> dict[str, Any]:
-    """Wrap a row list into the standard summary envelope."""
-    total = len(rows)
-    slice_ = rows[:max_results]
-    summaries: list[dict[str, Any]] = []
-    for index, row in enumerate(slice_, start=1):
-        summary: dict[str, Any] = {f'{ref_prefix}_ref': f'{ref_prefix}_{index}', **row}
-        summaries.append(summary)
-    return {
-        key: summaries,
-        'returned': len(summaries),
-        'total': total,
-        'truncated': total > len(summaries),
     }
 
 
@@ -246,7 +209,7 @@ class MySQLToolSet:
             None,
             self._row_limit,
         )['rows']
-        return _paginate_summary(
+        return paginate_summary(
             rows, key='databases', ref_prefix='database', max_results=max_results
         )
 
@@ -286,7 +249,7 @@ class MySQLToolSet:
         if schema is not None:
             for row in rows:
                 row['schema'] = schema
-        return _paginate_summary(rows, key='tables', ref_prefix='table', max_results=max_results)
+        return paginate_summary(rows, key='tables', ref_prefix='table', max_results=max_results)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(MYSQL_DESCRIBE_TABLE_OUTPUT)
@@ -358,7 +321,7 @@ class MySQLToolSet:
             safe_schema = schema.replace('`', '')
             sql = f'SHOW INDEXES FROM `{safe_schema}`.`{safe_name}`'
         rows = _run_select(self._open(), sql, params, self._row_limit)['rows']
-        return _paginate_summary(rows, key='indexes', ref_prefix='index', max_results=max_results)
+        return paginate_summary(rows, key='indexes', ref_prefix='index', max_results=max_results)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(MYSQL_EXPLAIN_QUERY_OUTPUT)
@@ -413,9 +376,9 @@ class MySQLToolSet:
         """
         if limit < 1 or limit > self._row_limit:
             raise ValueError(f'limit must be between 1 and {self._row_limit}')
-        if schema is not None and not _is_safe_identifier(schema):
+        if schema is not None and not is_plain_identifier(schema):
             raise ValueError(f'Invalid schema name: {schema!r}')
-        if not _is_safe_identifier(name):
+        if not is_plain_identifier(name):
             raise ValueError(f'Invalid table name: {name!r}')
         qualified = f'`{schema}`.`{name}`' if schema else f'`{name}`'
         return self.run_query(f'SELECT * FROM {qualified} LIMIT %s', [limit], row_limit=limit)
@@ -429,9 +392,9 @@ class MySQLToolSet:
         well-indexed tables; an exact count over a huge table will scan
         the index.
         """
-        if schema is not None and not _is_safe_identifier(schema):
+        if schema is not None and not is_plain_identifier(schema):
             raise ValueError(f'Invalid schema name: {schema!r}')
-        if not _is_safe_identifier(name):
+        if not is_plain_identifier(name):
             raise ValueError(f'Invalid table name: {name!r}')
         qualified = f'`{schema}`.`{name}`' if schema else f'`{name}`'
         rows = _run_select(

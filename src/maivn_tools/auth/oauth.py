@@ -14,7 +14,7 @@ to callers; only the resulting access token is attached to requests.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
@@ -36,10 +36,10 @@ class OAuth2Token:
     runs.
     """
 
-    access_token: str
+    access_token: str = field(repr=False)
     expires_at: datetime | None = None
     scopes: tuple[str, ...] = ()
-    refresh_token: str | None = None
+    refresh_token: str | None = field(default=None, repr=False)
 
     def is_expired(self, *, leeway: timedelta = timedelta(seconds=30)) -> bool:
         """Return True when the token is at or past expiry minus ``leeway``."""

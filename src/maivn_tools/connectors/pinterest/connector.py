@@ -13,11 +13,13 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_BOARD_PINS_OUTPUT,
     LIST_BOARDS_OUTPUT,
     LIST_PINS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='pinterest')
@@ -61,8 +63,7 @@ class PinterestToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -178,11 +179,10 @@ class PinterestToolSet:
         omitted unless ``include_ids=True``. Set ``include_metadata=False``
         for the raw Pinterest response.
         """
-        params: dict[str, Any] = {'page_size': page_size}
-        if bookmark is not None:
-            params['bookmark'] = bookmark
-        if privacy is not None:
-            params['privacy'] = privacy
+        params: dict[str, Any] = {
+            'page_size': page_size,
+            **without_none({'bookmark': bookmark, 'privacy': privacy}),
+        }
         payload: dict[str, Any] = self._client.get('/v5/boards', params=params).json()
         if not include_metadata:
             return payload
@@ -209,9 +209,8 @@ class PinterestToolSet:
         ``list_boards(include_ids=True)`` when you need the full board
         details.
         """
-        if not board_id:
-            raise ValueError('board_id is required')
-        return self._client.get(f'/v5/boards/{board_id}').json()
+        require(board_id=board_id)
+        return self._client.get(f'/v5/boards/{segment(board_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_board(
@@ -226,8 +225,7 @@ class PinterestToolSet:
         Returns the new board resource (``id``, ``name``, ``privacy``).
         ``privacy`` must be ``PUBLIC``, ``SECRET``, or ``PROTECTED``.
         """
-        if not name:
-            raise ValueError('name is required')
+        require(name=name)
         if privacy not in {'PUBLIC', 'SECRET', 'PROTECTED'}:
             raise ValueError('privacy must be PUBLIC/SECRET/PROTECTED')
         body: dict[str, Any] = {'name': name, 'privacy': privacy}
@@ -241,9 +239,8 @@ class PinterestToolSet:
 
         Destructive and not reversible — confirm with the user.
         """
-        if not board_id:
-            raise ValueError('board_id is required')
-        response = self._client.delete(f'/v5/boards/{board_id}')
+        require(board_id=board_id)
+        response = self._client.delete(f'/v5/boards/{segment(board_id)}')
         return {'board_id': board_id, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -264,13 +261,12 @@ class PinterestToolSet:
         ``link``, ``created_at``, and ``url``. Raw Pinterest pin IDs are
         omitted unless ``include_ids=True``.
         """
-        if not board_id:
-            raise ValueError('board_id is required')
+        require(board_id=board_id)
         params: dict[str, Any] = {'page_size': page_size}
         if bookmark is not None:
             params['bookmark'] = bookmark
         payload: dict[str, Any] = self._client.get(
-            f'/v5/boards/{board_id}/pins', params=params
+            f'/v5/boards/{segment(board_id)}/pins', params=params
         ).json()
         if not include_metadata:
             return payload
@@ -329,9 +325,8 @@ class PinterestToolSet:
         Returns the raw Pinterest pin resource. Use after
         ``list_pins(include_ids=True)`` when you need full pin details.
         """
-        if not pin_id:
-            raise ValueError('pin_id is required')
-        return self._client.get(f'/v5/pins/{pin_id}').json()
+        require(pin_id=pin_id)
+        return self._client.get(f'/v5/pins/{segment(pin_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_pin(
@@ -350,17 +345,14 @@ class PinterestToolSet:
         media-source dict (e.g. ``{"source_type": "image_url", "url":
         "https://..."}``).
         """
-        if not board_id or not media_source:
-            raise ValueError('board_id and media_source are required')
-        body: dict[str, Any] = {'board_id': board_id, 'media_source': media_source}
-        if title is not None:
-            body['title'] = title
-        if description is not None:
-            body['description'] = description
-        if link is not None:
-            body['link'] = link
-        if alt_text is not None:
-            body['alt_text'] = alt_text
+        require(board_id=board_id, media_source=media_source)
+        body: dict[str, Any] = {
+            'board_id': board_id,
+            'media_source': media_source,
+            **without_none(
+                {'title': title, 'description': description, 'link': link, 'alt_text': alt_text}
+            ),
+        }
         return self._client.post('/v5/pins', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -372,7 +364,7 @@ class PinterestToolSet:
         confirm with the user.
         """
         pin_id = self._select_pin_id(pin)
-        response = self._client.delete(f'/v5/pins/{pin_id}')
+        response = self._client.delete(f'/v5/pins/{segment(pin_id)}')
         return {'pin_id': pin_id, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -390,10 +382,9 @@ class PinterestToolSet:
         ``YYYY-MM-DD``; ``metric_types`` is the list of Pinterest metric
         names (e.g. ``["IMPRESSION", "CLICKTHROUGH"]``).
         """
-        if not pin_id or not start_date or not end_date or not metric_types:
-            raise ValueError('pin_id, start_date, end_date, and metric_types are required')
+        require(pin_id=pin_id, start_date=start_date, end_date=end_date, metric_types=metric_types)
         return self._client.get(
-            f'/v5/pins/{pin_id}/analytics',
+            f'/v5/pins/{segment(pin_id)}/analytics',
             params={
                 'start_date': start_date,
                 'end_date': end_date,
@@ -413,8 +404,7 @@ class PinterestToolSet:
 
         Returns the raw Pinterest analytics response.
         """
-        if not start_date or not end_date or not metric_types:
-            raise ValueError('start_date, end_date, and metric_types are required')
+        require(start_date=start_date, end_date=end_date, metric_types=metric_types)
         return self._client.get(
             '/v5/user_account/analytics',
             params={

@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_OUTBOUND_MESSAGES_OUTPUT, LIST_TEMPLATES_OUTPUT
+from ...runtime._payloads import without_none
 
 # MARK: - Auth
 
@@ -162,29 +164,32 @@ class PostmarkToolSet:
         if not from_address:
             raise ValueError('from_address must be a non-empty string')
         to_value = to if isinstance(to, str) else ','.join(to)
-        body: dict[str, Any] = {'From': from_address, 'To': to_value}
-        if subject is not None:
-            body['Subject'] = subject
-        if text_body is not None:
-            body['TextBody'] = text_body
-        if html_body is not None:
-            body['HtmlBody'] = html_body
-        if cc is not None:
-            body['Cc'] = cc
-        if bcc is not None:
-            body['Bcc'] = bcc
-        if track_opens is not None:
-            body['TrackOpens'] = track_opens
-        if message_stream is not None:
-            body['MessageStream'] = message_stream
+        body: dict[str, Any] = {
+            'From': from_address,
+            'To': to_value,
+            **without_none(
+                {
+                    'Subject': subject,
+                    'TextBody': text_body,
+                    'HtmlBody': html_body,
+                    'Cc': cc,
+                    'Bcc': bcc,
+                    'TrackOpens': track_opens,
+                    'MessageStream': message_stream,
+                }
+            ),
+        }
         if template_id is None and template_alias is None:
             return self._client.post('/email', json=body).json()
-        if template_id is not None:
-            body['TemplateId'] = template_id
-        if template_alias is not None:
-            body['TemplateAlias'] = template_alias
-        if template_model is not None:
-            body['TemplateModel'] = template_model
+        body.update(
+            without_none(
+                {
+                    'TemplateId': template_id,
+                    'TemplateAlias': template_alias,
+                    'TemplateModel': template_model,
+                }
+            )
+        )
         return self._client.post('/email/withTemplate', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
@@ -244,7 +249,7 @@ class PostmarkToolSet:
 
         Aliases are user-facing. Use after ``list_templates``.
         """
-        return self._client.get(f'/templates/{template_id_or_alias}').json()
+        return self._client.get(f'/templates/{segment(template_id_or_alias)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_template(
@@ -268,19 +273,14 @@ class PostmarkToolSet:
             'Name': name,
             'Subject': subject,
             'TemplateType': template_type,
+            **without_none({'HtmlBody': html_body, 'TextBody': text_body, 'Alias': alias}),
         }
-        if html_body is not None:
-            body['HtmlBody'] = html_body
-        if text_body is not None:
-            body['TextBody'] = text_body
-        if alias is not None:
-            body['Alias'] = alias
         return self._client.post('/templates', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_template(self, template_id_or_alias: str | int) -> dict[str, Any]:
         """Permanently delete a template. Destructive — confirm with the user first."""
-        return self._client.delete(f'/templates/{template_id_or_alias}').json()
+        return self._client.delete(f'/templates/{segment(template_id_or_alias)}').json()
 
     # MARK: - Messages, streams, servers
 
@@ -306,13 +306,11 @@ class PostmarkToolSet:
         """
         if count < 1 or count > 500:
             raise ValueError('count must be between 1 and 500')
-        params: dict[str, Any] = {'count': count, 'offset': offset}
-        if recipient is not None:
-            params['recipient'] = recipient
-        if tag is not None:
-            params['tag'] = tag
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = {
+            'count': count,
+            'offset': offset,
+            **without_none({'recipient': recipient, 'tag': tag, 'status': status}),
+        }
         payload: dict[str, Any] = self._client.get('/messages/outbound', params=params).json()
         if include_raw:
             return payload
@@ -336,7 +334,7 @@ class PostmarkToolSet:
         """
         if not message_id:
             raise ValueError('message_id must be a non-empty string')
-        return self._client.get(f'/messages/outbound/{message_id}/details').json()
+        return self._client.get(f'/messages/outbound/{segment(message_id)}/details').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_message_streams(self) -> dict[str, Any]:

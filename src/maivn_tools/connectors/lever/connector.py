@@ -13,11 +13,13 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_OPPORTUNITIES_OUTPUT,
     LIST_POSTINGS_OUTPUT,
     LIST_USERS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='lever')
@@ -51,8 +53,7 @@ class LeverToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         host = 'api.sandbox.lever.co' if sandbox else 'api.lever.co'
         self._client = HttpClient(
@@ -166,15 +167,17 @@ class LeverToolSet:
         :meth:`archive_opportunity`) needs the raw ID. Pagination is via
         ``offset``.
         """
-        params: dict[str, Any] = {'limit': limit}
-        if contact_id is not None:
-            params['contact_id'] = contact_id
-        if email is not None:
-            params['email'] = email
-        if posting_id is not None:
-            params['posting_id'] = posting_id
-        if stage_id is not None:
-            params['stage_id'] = stage_id
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none(
+                {
+                    'contact_id': contact_id,
+                    'email': email,
+                    'posting_id': posting_id,
+                    'stage_id': stage_id,
+                }
+            ),
+        }
         if archived is not None:
             params['archived'] = str(archived).lower()
         if offset is not None:
@@ -208,9 +211,8 @@ class LeverToolSet:
         ``list_opportunities(include_ids=True)``. The ID is an internal
         handle and should not appear in final answers.
         """
-        if not opportunity_id:
-            raise ValueError('opportunity_id is required')
-        return self._client.get(f'/v1/opportunities/{opportunity_id}').json()
+        require(opportunity_id=opportunity_id)
+        return self._client.get(f'/v1/opportunities/{segment(opportunity_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_opportunity(
@@ -224,8 +226,7 @@ class LeverToolSet:
         ``perform_as`` is a Lever user ID; ``opportunity`` is the full
         Lever opportunity payload (at minimum a ``name``).
         """
-        if not perform_as or not opportunity:
-            raise ValueError('perform_as and opportunity are required')
+        require(perform_as=perform_as, opportunity=opportunity)
         return self._client.post(
             '/v1/opportunities',
             params={'perform_as': perform_as},
@@ -244,10 +245,9 @@ class LeverToolSet:
 
         ``opportunity_id`` and ``stage_id`` are raw Lever IDs.
         """
-        if not opportunity_id or not perform_as or not stage_id:
-            raise ValueError('opportunity_id, perform_as, and stage_id are required')
+        require(opportunity_id=opportunity_id, perform_as=perform_as, stage_id=stage_id)
         return self._client.put(
-            f'/v1/opportunities/{opportunity_id}/stage',
+            f'/v1/opportunities/{segment(opportunity_id)}/stage',
             params={'perform_as': perform_as},
             json={'stage': stage_id},
         ).json()
@@ -270,13 +270,10 @@ class LeverToolSet:
         created date. Raw Lever posting IDs are omitted unless
         ``include_ids=True``.
         """
-        params: dict[str, Any] = {'limit': limit}
-        if state is not None:
-            params['state'] = state
-        if location is not None:
-            params['location'] = location
-        if offset is not None:
-            params['offset'] = offset
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'state': state, 'location': location, 'offset': offset}),
+        }
         raw: object = self._client.get('/v1/postings', params=params).json()
         if not isinstance(raw, dict):
             return cast(dict[str, Any], raw)
@@ -305,9 +302,8 @@ class LeverToolSet:
         ``posting_id`` is the raw Lever posting ID. The ID is an internal
         handle and should not appear in final answers.
         """
-        if not posting_id:
-            raise ValueError('posting_id is required')
-        return self._client.get(f'/v1/postings/{posting_id}').json()
+        require(posting_id=posting_id)
+        return self._client.get(f'/v1/postings/{segment(posting_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_stages(self) -> dict[str, Any]:
@@ -335,11 +331,10 @@ class LeverToolSet:
         timestamp. Raw Lever user IDs are omitted unless
         ``include_ids=True``.
         """
-        params: dict[str, Any] = {'limit': limit}
-        if access_role is not None:
-            params['access_role'] = access_role
-        if offset is not None:
-            params['offset'] = offset
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'access_role': access_role, 'offset': offset}),
+        }
         raw: object = self._client.get('/v1/users', params=params).json()
         if not isinstance(raw, dict):
             return cast(dict[str, Any], raw)
@@ -372,13 +367,12 @@ class LeverToolSet:
         ``opportunity_id`` is the raw Lever opportunity ID. Returns the
         feedback list payload.
         """
-        if not opportunity_id:
-            raise ValueError('opportunity_id is required')
+        require(opportunity_id=opportunity_id)
         params: dict[str, Any] = {'limit': limit}
         if offset is not None:
             params['offset'] = offset
         return self._client.get(
-            f'/v1/opportunities/{opportunity_id}/feedback', params=params
+            f'/v1/opportunities/{segment(opportunity_id)}/feedback', params=params
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
@@ -394,10 +388,13 @@ class LeverToolSet:
         Destructive — confirm with the user before calling. All three
         arguments are raw Lever IDs.
         """
-        if not opportunity_id or not perform_as or not archive_reason_id:
-            raise ValueError('opportunity_id, perform_as, and archive_reason_id are required')
+        require(
+            opportunity_id=opportunity_id,
+            perform_as=perform_as,
+            archive_reason_id=archive_reason_id,
+        )
         return self._client.put(
-            f'/v1/opportunities/{opportunity_id}/archived',
+            f'/v1/opportunities/{segment(opportunity_id)}/archived',
             params={'perform_as': perform_as},
             json={'reason': archive_reason_id},
         ).json()

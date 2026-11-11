@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # Notion-Version header default. ``2022-06-28`` remains a valid, fully
 # supported REST contract (Notion has no announced sunset for older REST
@@ -69,10 +71,8 @@ class NotionToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not token:
-            raise ValueError('token is required')
-        if not notion_version:
-            raise ValueError('notion_version is required')
+        require(token=token)
+        require(notion_version=notion_version)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -100,7 +100,7 @@ class NotionToolSet:
         """Return a user object."""
         if not user_id:
             raise ValueError('user_id must be a non-empty string')
-        return self._client.get(f'/v1/users/{user_id}').json()
+        return self._client.get(f'/v1/users/{segment(user_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_users(
@@ -171,7 +171,7 @@ class NotionToolSet:
         list of such dicts.
         """
         resolved = self._extract_page_id(page_id)
-        return self._client.get(f'/v1/pages/{resolved}').json()
+        return self._client.get(f'/v1/pages/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_page_property(
@@ -194,7 +194,7 @@ class NotionToolSet:
         if start_cursor is not None:
             params['start_cursor'] = start_cursor
         return self._client.get(
-            f'/v1/pages/{resolved}/properties/{property_id}',
+            f'/v1/pages/{segment(resolved)}/properties/{segment(property_id)}',
             params=params,
         ).json()
 
@@ -214,13 +214,11 @@ class NotionToolSet:
         """
         if not parent:
             raise ValueError('parent must be a non-empty dict')
-        payload: dict[str, Any] = {'parent': parent, 'properties': properties}
-        if children is not None:
-            payload['children'] = children
-        if icon is not None:
-            payload['icon'] = icon
-        if cover is not None:
-            payload['cover'] = cover
+        payload: dict[str, Any] = {
+            'parent': parent,
+            'properties': properties,
+            **without_none({'children': children, 'icon': icon, 'cover': cover}),
+        }
         return self._client.post('/v1/pages', json=payload).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -241,16 +239,10 @@ class NotionToolSet:
         resolved = self._extract_page_id(page_id)
         if properties is None and archived is None and icon is None and cover is None:
             raise ValueError('at least one of properties/archived/icon/cover must be set')
-        payload: dict[str, Any] = {}
-        if properties is not None:
-            payload['properties'] = properties
-        if archived is not None:
-            payload['archived'] = archived
-        if icon is not None:
-            payload['icon'] = icon
-        if cover is not None:
-            payload['cover'] = cover
-        return self._client.patch(f'/v1/pages/{resolved}', json=payload).json()
+        payload: dict[str, Any] = without_none(
+            {'properties': properties, 'archived': archived, 'icon': icon, 'cover': cover}
+        )
+        return self._client.patch(f'/v1/pages/{segment(resolved)}', json=payload).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def archive_page(self, page_id: Any) -> dict[str, Any]:
@@ -262,7 +254,7 @@ class NotionToolSet:
         """
         resolved = self._extract_page_id(page_id)
         return self._client.patch(
-            f'/v1/pages/{resolved}',
+            f'/v1/pages/{segment(resolved)}',
             json={'archived': True},
         ).json()
 
@@ -273,7 +265,7 @@ class NotionToolSet:
         """Return a database object."""
         if not database_id:
             raise ValueError('database_id must be a non-empty string')
-        return self._client.get(f'/v1/databases/{database_id}').json()
+        return self._client.get(f'/v1/databases/{segment(database_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def query_database(
@@ -303,15 +295,12 @@ class NotionToolSet:
             raise ValueError('database_id must be a non-empty string')
         if page_size < 1 or page_size > 100:
             raise ValueError('page_size must be between 1 and 100')
-        payload: dict[str, Any] = {'page_size': page_size}
-        if filter is not None:
-            payload['filter'] = filter
-        if sorts is not None:
-            payload['sorts'] = sorts
-        if start_cursor is not None:
-            payload['start_cursor'] = start_cursor
+        payload: dict[str, Any] = {
+            'page_size': page_size,
+            **without_none({'filter': filter, 'sorts': sorts, 'start_cursor': start_cursor}),
+        }
         response = self._client.post(
-            f'/v1/databases/{database_id}/query',
+            f'/v1/databases/{segment(database_id)}/query',
             json=payload,
         ).json()
         if not include_metadata:
@@ -330,19 +319,13 @@ class NotionToolSet:
         is_inline: bool | None = None,
     ) -> dict[str, Any]:
         """Create a new database under a page parent."""
-        if not parent or not title or not properties:
-            raise ValueError('parent, title, and properties are required')
+        require(parent=parent, title=title, properties=properties)
         payload: dict[str, Any] = {
             'parent': parent,
             'title': title,
             'properties': properties,
+            **without_none({'icon': icon, 'cover': cover, 'is_inline': is_inline}),
         }
-        if icon is not None:
-            payload['icon'] = icon
-        if cover is not None:
-            payload['cover'] = cover
-        if is_inline is not None:
-            payload['is_inline'] = is_inline
         return self._client.post('/v1/databases', json=payload).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -357,17 +340,13 @@ class NotionToolSet:
         """Update database title, description, or schema."""
         if not database_id:
             raise ValueError('database_id must be a non-empty string')
-        payload: dict[str, Any] = {}
-        if title is not None:
-            payload['title'] = title
-        if description is not None:
-            payload['description'] = description
-        if properties is not None:
-            payload['properties'] = properties
+        payload: dict[str, Any] = without_none(
+            {'title': title, 'description': description, 'properties': properties}
+        )
         if not payload:
             raise ValueError('at least one of title/description/properties must be set')
         return self._client.patch(
-            f'/v1/databases/{database_id}',
+            f'/v1/databases/{segment(database_id)}',
             json=payload,
         ).json()
 
@@ -378,7 +357,7 @@ class NotionToolSet:
         """Return a block by ID."""
         if not block_id:
             raise ValueError('block_id must be a non-empty string')
-        return self._client.get(f'/v1/blocks/{block_id}').json()
+        return self._client.get(f'/v1/blocks/{segment(block_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_block_children(
@@ -397,7 +376,7 @@ class NotionToolSet:
         if start_cursor is not None:
             params['start_cursor'] = start_cursor
         return self._client.get(
-            f'/v1/blocks/{block_id}/children',
+            f'/v1/blocks/{segment(block_id)}/children',
             params=params,
         ).json()
 
@@ -418,7 +397,7 @@ class NotionToolSet:
         if after is not None:
             payload['after'] = after
         return self._client.patch(
-            f'/v1/blocks/{block_id}/children',
+            f'/v1/blocks/{segment(block_id)}/children',
             json=payload,
         ).json()
 
@@ -429,7 +408,7 @@ class NotionToolSet:
             raise ValueError('block_id must be a non-empty string')
         if not fields:
             raise ValueError('fields must be a non-empty dict')
-        return self._client.patch(f'/v1/blocks/{block_id}', json=fields).json()
+        return self._client.patch(f'/v1/blocks/{segment(block_id)}', json=fields).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_block(self, block_id: str) -> dict[str, Any]:
@@ -439,7 +418,7 @@ class NotionToolSet:
         """
         if not block_id:
             raise ValueError('block_id must be a non-empty string')
-        return self._client.delete(f'/v1/blocks/{block_id}').json()
+        return self._client.delete(f'/v1/blocks/{segment(block_id)}').json()
 
     # MARK: - Comments
 
@@ -472,11 +451,10 @@ class NotionToolSet:
             raise ValueError('either parent or discussion_id must be provided')
         if not rich_text:
             raise ValueError('rich_text must be a non-empty list')
-        payload: dict[str, Any] = {'rich_text': rich_text}
-        if parent is not None:
-            payload['parent'] = parent
-        if discussion_id is not None:
-            payload['discussion_id'] = discussion_id
+        payload: dict[str, Any] = {
+            'rich_text': rich_text,
+            **without_none({'parent': parent, 'discussion_id': discussion_id}),
+        }
         return self._client.post('/v1/comments', json=payload).json()
 
     # MARK: - Internal

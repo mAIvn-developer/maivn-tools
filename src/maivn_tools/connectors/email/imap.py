@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import email
 import imaplib
+import re
 from collections.abc import Callable, Sequence
 from email.message import Message
 from email.utils import parseaddr
@@ -162,9 +163,10 @@ class IMAPToolSet:
         :meth:`search_messages`, :meth:`mailbox_status`, and
         :meth:`copy_message`.
         """
+        quoted_pattern = _quote_mailbox(pattern)
         client = self._open()
         try:
-            status, raw = client.list(pattern=pattern)
+            status, raw = client.list(pattern=quoted_pattern)
             if status != 'OK':
                 raise RuntimeError(f'IMAP LIST failed: {status}')
             mailboxes: list[str] = []
@@ -207,10 +209,12 @@ class IMAPToolSet:
         """
         if limit < 1:
             raise ValueError('limit must be at least 1')
+        quoted = _quote_mailbox(mailbox)
+        checked_criteria = _validate_criteria(criteria)
         client = self._open()
         try:
-            client.select(mailbox=mailbox, readonly=True)
-            status, raw = client.search(None, criteria)
+            client.select(mailbox=quoted, readonly=True)
+            status, raw = client.search(None, checked_criteria)
             if status != 'OK':
                 raise RuntimeError(f'IMAP SEARCH failed: {status}')
             if not raw or raw[0] is None:
@@ -256,9 +260,10 @@ class IMAPToolSet:
         ``headers``, ``body_text``, ``body_html``, ``attachments``.
         """
         resolved = _extract_uid(uid)
+        quoted = _quote_mailbox(mailbox)
         client = self._open()
         try:
-            client.select(mailbox=mailbox, readonly=True)
+            client.select(mailbox=quoted, readonly=True)
             status, raw = client.fetch(str(resolved), '(RFC822)')
             if status != 'OK':
                 raise RuntimeError(f'IMAP FETCH failed: {status}')
@@ -284,10 +289,11 @@ class IMAPToolSet:
         for name in names:
             if not name.replace('-', '').isalpha():
                 raise ValueError(f'Invalid status item: {name!r}')
+        quoted = _quote_mailbox(mailbox)
         client = self._open()
         try:
             joined = '(' + ' '.join(names) + ')'
-            status, raw = client.status(mailbox, joined)
+            status, raw = client.status(quoted, joined)
             if status != 'OK':
                 raise RuntimeError(f'IMAP STATUS failed: {status}')
             return _parse_status(raw, mailbox=mailbox)
@@ -336,9 +342,13 @@ class IMAPToolSet:
         if replace is not None and (add or remove):
             raise ValueError('replace is mutually exclusive with add/remove')
         resolved = _extract_uid(uid)
+        quoted = _quote_mailbox(mailbox)
+        _validate_flags(add)
+        _validate_flags(remove)
+        _validate_flags(replace)
         client = self._open()
         try:
-            client.select(mailbox=mailbox, readonly=False)
+            client.select(mailbox=quoted, readonly=False)
             applied: list[dict[str, Any]] = []
             if replace is not None:
                 applied.append(_store(client, resolved, 'FLAGS', replace))
@@ -379,10 +389,12 @@ class IMAPToolSet:
         ``uid`` accepts an integer, numeric string, or message dict.
         """
         resolved = _extract_uid(uid)
+        quoted = _quote_mailbox(mailbox)
+        quoted_destination = _quote_mailbox(destination)
         client = self._open()
         try:
-            client.select(mailbox=mailbox, readonly=False)
-            status, raw = client.copy(str(resolved), destination)
+            client.select(mailbox=quoted, readonly=False)
+            status, raw = client.copy(str(resolved), quoted_destination)
             if status != 'OK':
                 raise RuntimeError(f'IMAP COPY failed: {status}')
             return {
@@ -407,10 +419,12 @@ class IMAPToolSet:
         ``uid`` accepts an integer, numeric string, or message dict.
         """
         resolved = _extract_uid(uid)
+        quoted = _quote_mailbox(mailbox)
+        quoted_destination = _quote_mailbox(destination)
         client = self._open()
         try:
-            client.select(mailbox=mailbox, readonly=False)
-            status, raw = client.copy(str(resolved), destination)
+            client.select(mailbox=quoted, readonly=False)
+            status, raw = client.copy(str(resolved), quoted_destination)
             if status != 'OK':
                 raise RuntimeError(f'IMAP COPY failed: {status}')
             _store(client, resolved, '+FLAGS', [r'\Deleted'])
@@ -444,10 +458,12 @@ class IMAPToolSet:
             payload = raw_message.encode('utf-8')
         else:
             payload = bytes(raw_message)
+        quoted = _quote_mailbox(mailbox)
+        _validate_flags(flags)
         client = self._open()
         try:
             flag_str = ' '.join(flags) if flags else ''
-            status, raw = client.append(mailbox, flag_str, None, payload)
+            status, raw = client.append(quoted, flag_str, None, payload)
             if status != 'OK':
                 raise RuntimeError(f'IMAP APPEND failed: {status}')
             return {'mailbox': mailbox, 'bytes': len(payload), 'info': _decode_word_list(raw)}
@@ -459,9 +475,10 @@ class IMAPToolSet:
         """Create a new IMAP mailbox/folder."""
         if not name:
             raise ValueError('name must be a non-empty string')
+        quoted = _quote_mailbox(name)
         client = self._open()
         try:
-            status, raw = client.create(name)
+            status, raw = client.create(quoted)
             if status != 'OK':
                 raise RuntimeError(f'IMAP CREATE failed: {status}')
             return {'name': name, 'info': _decode_word_list(raw)}
@@ -473,9 +490,11 @@ class IMAPToolSet:
         """Rename an existing IMAP mailbox."""
         if not old_name or not new_name:
             raise ValueError('old_name and new_name must be non-empty')
+        quoted_old = _quote_mailbox(old_name)
+        quoted_new = _quote_mailbox(new_name)
         client = self._open()
         try:
-            status, raw = client.rename(old_name, new_name)
+            status, raw = client.rename(quoted_old, quoted_new)
             if status != 'OK':
                 raise RuntimeError(f'IMAP RENAME failed: {status}')
             return {'from': old_name, 'to': new_name, 'info': _decode_word_list(raw)}
@@ -487,9 +506,10 @@ class IMAPToolSet:
         """Subscribe to a mailbox (server-side bookmark)."""
         if not name:
             raise ValueError('name must be a non-empty string')
+        quoted = _quote_mailbox(name)
         client = self._open()
         try:
-            status, raw = client.subscribe(name)
+            status, raw = client.subscribe(quoted)
             if status != 'OK':
                 raise RuntimeError(f'IMAP SUBSCRIBE failed: {status}')
             return {'name': name, 'info': _decode_word_list(raw)}
@@ -501,9 +521,10 @@ class IMAPToolSet:
         """Remove a mailbox subscription."""
         if not name:
             raise ValueError('name must be a non-empty string')
+        quoted = _quote_mailbox(name)
         client = self._open()
         try:
-            status, raw = client.unsubscribe(name)
+            status, raw = client.unsubscribe(quoted)
             if status != 'OK':
                 raise RuntimeError(f'IMAP UNSUBSCRIBE failed: {status}')
             return {'name': name, 'info': _decode_word_list(raw)}
@@ -519,9 +540,10 @@ class IMAPToolSet:
         first.
         """
         resolved = _extract_uid(uid)
+        quoted = _quote_mailbox(mailbox)
         client = self._open()
         try:
-            client.select(mailbox=mailbox, readonly=False)
+            client.select(mailbox=quoted, readonly=False)
             _store(client, resolved, '+FLAGS', [r'\Deleted'])
             status, raw = client.expunge()
             if status != 'OK':
@@ -536,9 +558,10 @@ class IMAPToolSet:
 
         Destructive — confirm with the user first.
         """
+        quoted = _quote_mailbox(mailbox)
         client = self._open()
         try:
-            client.select(mailbox=mailbox, readonly=False)
+            client.select(mailbox=quoted, readonly=False)
             status, raw = client.expunge()
             if status != 'OK':
                 raise RuntimeError(f'IMAP EXPUNGE failed: {status}')
@@ -554,9 +577,10 @@ class IMAPToolSet:
         """
         if not name:
             raise ValueError('name must be a non-empty string')
+        quoted = _quote_mailbox(name)
         client = self._open()
         try:
-            status, raw = client.delete(name)
+            status, raw = client.delete(quoted)
             if status != 'OK':
                 raise RuntimeError(f'IMAP DELETE failed: {status}')
             return {'name': name, 'info': _decode_word_list(raw)}
@@ -570,6 +594,76 @@ class IMAPToolSet:
         if self._username:
             client.login(self._username, self._password)
         return client
+
+
+def _quote_mailbox(name: str) -> str:
+    """Return ``name`` as an IMAP quoted string (RFC 3501 section 4.3).
+
+    imaplib sends string arguments verbatim, so a raw name containing a space,
+    quote or line break would change the command. CR, LF and NUL cannot appear
+    in a quoted string and are refused; backslash and double quote are escaped.
+    """
+    if any(char in name for char in '\r\n\x00'):
+        raise ValueError('mailbox name must not contain CR, LF or NUL')
+    return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def _validate_criteria(criteria: str) -> str:
+    """Accept only a well-formed IMAP search-key string, else raise ValueError.
+
+    Quoted strings must be closed and use only the ``\\"`` and ``\\\\`` escapes,
+    parentheses must balance, and control characters, literal markers (``{``)
+    and stray backslashes are refused, so the text cannot end the command or
+    start a new one.
+    """
+    if not criteria.strip():
+        raise ValueError('search criteria must not be empty')
+    depth = 0
+    index = 0
+    length = len(criteria)
+    while index < length:
+        char = criteria[index]
+        if ord(char) < 32 or ord(char) == 127:
+            raise ValueError('search criteria must not contain control characters')
+        if char == '"':
+            index += 1
+            while True:
+                if index >= length:
+                    raise ValueError('search criteria contain an unterminated quoted string')
+                inner = criteria[index]
+                if ord(inner) < 32 or ord(inner) == 127:
+                    raise ValueError('search criteria must not contain control characters')
+                if inner == '\\':
+                    if index + 1 >= length or criteria[index + 1] not in '"\\':
+                        raise ValueError('search criteria contain an invalid escape')
+                    index += 2
+                    continue
+                if inner == '"':
+                    break
+                index += 1
+            if index + 1 < length and criteria[index + 1] not in ' )':
+                raise ValueError('search criteria contain a misplaced quote')
+        elif char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+            if depth < 0:
+                raise ValueError('search criteria have unbalanced parentheses')
+        elif char in '{}\\':
+            raise ValueError('search criteria contain a literal marker or stray backslash')
+        index += 1
+    if depth:
+        raise ValueError('search criteria have unbalanced parentheses')
+    return criteria
+
+
+_FLAG_PATTERN = re.compile(r'\\?[A-Za-z0-9$._-]+')
+
+
+def _validate_flags(flags: list[str] | None) -> None:
+    for flag in flags or []:
+        if not _FLAG_PATTERN.fullmatch(flag):
+            raise ValueError(f'Invalid IMAP flag: {flag!r}')
 
 
 def _extract_uid(candidate: Any) -> int:

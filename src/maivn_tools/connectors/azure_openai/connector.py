@@ -12,6 +12,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -53,8 +55,7 @@ class AzureOpenAIToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not endpoint or not api_key:
-            raise ValueError('endpoint and api_key are required')
+        require(endpoint=endpoint, api_key=api_key)
         self.connection = connection
         self._api_version = api_version
         self._client = HttpClient(
@@ -89,21 +90,21 @@ class AzureOpenAIToolSet:
         """
         if not deployment or not messages:
             raise ValueError('deployment and messages must be non-empty')
-        body: dict[str, Any] = {'messages': messages}
-        if temperature is not None:
-            body['temperature'] = temperature
-        if max_tokens is not None:
-            body['max_tokens'] = max_tokens
-        if tools is not None:
-            body['tools'] = tools
-        if tool_choice is not None:
-            body['tool_choice'] = tool_choice
-        if response_format is not None:
-            body['response_format'] = response_format
-        if seed is not None:
-            body['seed'] = seed
+        body: dict[str, Any] = {
+            'messages': messages,
+            **without_none(
+                {
+                    'temperature': temperature,
+                    'max_tokens': max_tokens,
+                    'tools': tools,
+                    'tool_choice': tool_choice,
+                    'response_format': response_format,
+                    'seed': seed,
+                }
+            ),
+        }
         return self._client.post(
-            f'/openai/deployments/{deployment}/chat/completions',
+            f'/openai/deployments/{segment(deployment)}/chat/completions',
             params={'api-version': self._api_version},
             json=body,
         ).json()
@@ -126,7 +127,7 @@ class AzureOpenAIToolSet:
         if dimensions is not None:
             body['dimensions'] = dimensions
         return self._client.post(
-            f'/openai/deployments/{deployment}/embeddings',
+            f'/openai/deployments/{segment(deployment)}/embeddings',
             params={'api-version': self._api_version},
             json=body,
         ).json()
@@ -149,19 +150,20 @@ class AzureOpenAIToolSet:
         """
         if not deployment or not prompt:
             raise ValueError('deployment and prompt must be non-empty')
-        body: dict[str, Any] = {'prompt': prompt}
-        if n is not None:
-            body['n'] = n
-        if size is not None:
-            body['size'] = size
-        if quality is not None:
-            body['quality'] = quality
-        if style is not None:
-            body['style'] = style
-        if response_format is not None:
-            body['response_format'] = response_format
+        body: dict[str, Any] = {
+            'prompt': prompt,
+            **without_none(
+                {
+                    'n': n,
+                    'size': size,
+                    'quality': quality,
+                    'style': style,
+                    'response_format': response_format,
+                }
+            ),
+        }
         return self._client.post(
-            f'/openai/deployments/{deployment}/images/generations',
+            f'/openai/deployments/{segment(deployment)}/images/generations',
             params={'api-version': self._api_version},
             json=body,
         ).json()

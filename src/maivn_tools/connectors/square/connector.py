@@ -13,52 +13,17 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._summaries import format_money_object
+from ...runtime._paths import segment
+from ...runtime._ids import resolve_text_id
+from ...runtime._payloads import require, without_none
 
 _API_VERSION = '2026-01-22'
 
 
-def _format_money(money: Any) -> str:
-    """Format a Square ``Money`` object as ``"12.34 USD"``."""
-    if not isinstance(money, dict):
-        return ''
-    money_dict = cast(dict[str, Any], money)
-    amount: Any = money_dict.get('amount')
-    if amount is None:
-        return ''
-    currency: Any = money_dict.get('currency') or ''
-    try:
-        amount_int = int(str(amount))
-    except (TypeError, ValueError):
-        return ''
-    return f'{amount_int / 100:.2f} {currency}'.strip()
-
-
 def _coerce_id(candidate: Any, *, keys: tuple[str, ...] = ('id',)) -> str:
     """Resolve a raw ID from dict/string/list returned by Square tools."""
-    if isinstance(candidate, str) and candidate:
-        return candidate
-    if isinstance(candidate, dict):
-        candidate_dict = cast(dict[str, Any], candidate)
-        for key in keys:
-            value: Any = candidate_dict.get(key)
-            if isinstance(value, str) and value:
-                return value
-        for nested in candidate_dict.values():
-            nested_value: Any = nested
-            if isinstance(nested_value, dict | list | tuple):
-                try:
-                    return _coerce_id(nested_value, keys=keys)
-                except ValueError:
-                    continue
-    if isinstance(candidate, list | tuple):
-        candidate_seq = cast('list[Any] | tuple[Any, ...]', candidate)
-        for item in candidate_seq:
-            item_value: Any = item
-            try:
-                return _coerce_id(item_value, keys=keys)
-            except ValueError:
-                continue
-    raise ValueError('could not resolve a Square ID from the given input')
+    return resolve_text_id(candidate, keys=keys, provider='Square')
 
 
 @toolset(prefix='square')
@@ -96,8 +61,7 @@ class SquareToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -144,13 +108,10 @@ class SquareToolSet:
         effective_limit = 25 if limit is None else int(limit)
         if effective_limit < 1 or effective_limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'limit': effective_limit}
-        if cursor is not None:
-            params['cursor'] = cursor
-        if sort_field is not None:
-            params['sort_field'] = sort_field
-        if sort_order is not None:
-            params['sort_order'] = sort_order
+        params: dict[str, Any] = {
+            'limit': effective_limit,
+            **without_none({'cursor': cursor, 'sort_field': sort_field, 'sort_order': sort_order}),
+        }
         payload: Any = self._client.get('/v2/customers', params=params or None).json()
         payload_dict: dict[str, Any] | None = (
             cast(dict[str, Any], payload) if isinstance(payload, dict) else None
@@ -188,7 +149,7 @@ class SquareToolSet:
         """Return one customer's full record by Square ID."""
         if not customer_id:
             raise ValueError('customer_id must be a non-empty string')
-        return self._client.get(f'/v2/customers/{customer_id}').json()
+        return self._client.get(f'/v2/customers/{segment(customer_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_customer(self, fields: dict[str, Any]) -> dict[str, Any]:
@@ -208,7 +169,7 @@ class SquareToolSet:
         resolved = _coerce_id(customer_id, keys=('customer_id', 'id'))
         if not fields:
             raise ValueError('fields must be non-empty')
-        return self._client.put(f'/v2/customers/{resolved}', json=fields).json()
+        return self._client.put(f'/v2/customers/{segment(resolved)}', json=fields).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_customer(self, customer_id: Any) -> dict[str, Any]:
@@ -218,7 +179,7 @@ class SquareToolSet:
         list/get tools.
         """
         resolved = _coerce_id(customer_id, keys=('customer_id', 'id'))
-        return self._client.delete(f'/v2/customers/{resolved}').json()
+        return self._client.delete(f'/v2/customers/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def search_orders(self, query: dict[str, Any]) -> dict[str, Any]:
@@ -236,7 +197,7 @@ class SquareToolSet:
         """Return one order by Square ID."""
         if not order_id:
             raise ValueError('order_id must be a non-empty string')
-        return self._client.get(f'/v2/orders/{order_id}').json()
+        return self._client.get(f'/v2/orders/{segment(order_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_order(
@@ -274,15 +235,17 @@ class SquareToolSet:
         """
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'limit': limit}
-        if begin_time is not None:
-            params['begin_time'] = begin_time
-        if end_time is not None:
-            params['end_time'] = end_time
-        if location_id is not None:
-            params['location_id'] = location_id
-        if cursor is not None:
-            params['cursor'] = cursor
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none(
+                {
+                    'begin_time': begin_time,
+                    'end_time': end_time,
+                    'location_id': location_id,
+                    'cursor': cursor,
+                }
+            ),
+        }
         payload: Any = self._client.get('/v2/payments', params=params or None).json()
         payload_dict: dict[str, Any] | None = (
             cast(dict[str, Any], payload) if isinstance(payload, dict) else None
@@ -295,8 +258,8 @@ class SquareToolSet:
             payment_dict = cast(dict[str, Any], payment)
             summary: dict[str, Any] = {
                 'payment_ref': f'payment_{index}',
-                'amount': _format_money(payment_dict.get('amount_money')),
-                'tip': _format_money(payment_dict.get('tip_money')),
+                'amount': format_money_object(payment_dict.get('amount_money')),
+                'tip': format_money_object(payment_dict.get('tip_money')),
                 'status': payment_dict.get('status', ''),
                 'source_type': payment_dict.get('source_type', ''),
                 'note': payment_dict.get('note', ''),
@@ -337,15 +300,15 @@ class SquareToolSet:
             'source_id': source_id,
             'amount_money': amount_money,
             'idempotency_key': idempotency_key,
+            **without_none(
+                {
+                    'order_id': order_id,
+                    'customer_id': customer_id,
+                    'autocomplete': autocomplete,
+                    'note': note,
+                }
+            ),
         }
-        if order_id is not None:
-            body['order_id'] = order_id
-        if customer_id is not None:
-            body['customer_id'] = customer_id
-        if autocomplete is not None:
-            body['autocomplete'] = autocomplete
-        if note is not None:
-            body['note'] = note
         return self._client.post('/v2/payments', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
@@ -409,13 +372,13 @@ class SquareToolSet:
         Returns ``{"counts": [...]}`` with the current quantity of each
         catalog object at each location.
         """
-        body: dict[str, Any] = {}
-        if location_ids is not None:
-            body['location_ids'] = location_ids
-        if catalog_object_ids is not None:
-            body['catalog_object_ids'] = catalog_object_ids
-        if cursor is not None:
-            body['cursor'] = cursor
+        body: dict[str, Any] = without_none(
+            {
+                'location_ids': location_ids,
+                'catalog_object_ids': catalog_object_ids,
+                'cursor': cursor,
+            }
+        )
         return self._client.post(
             '/v2/inventory/counts/batch-retrieve',
             json=body,

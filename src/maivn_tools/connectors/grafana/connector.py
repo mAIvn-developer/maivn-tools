@@ -12,6 +12,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
+from ...runtime._urls import require_https_base_url
 
 # MARK: Constants
 
@@ -70,11 +73,10 @@ class GrafanaToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key or not base_url:
-            raise ValueError('api_key and base_url are required')
+        require(api_key=api_key, base_url=base_url)
         self.connection = connection
         self._client = HttpClient(
-            base_url=base_url.rstrip('/'),
+            base_url=require_https_base_url(base_url, name='base_url').rstrip('/'),
             auth=BearerTokenAuth(api_key),
             transport=transport,
             default_headers={
@@ -112,13 +114,11 @@ class GrafanaToolSet:
             raise ValueError('limit must be between 1 and 5000')
         if include_metadata:
             limit = min(limit, _SUMMARY_MAX)
-        params: dict[str, Any] = {'limit': limit, 'page': page}
-        if query is not None:
-            params['query'] = query
-        if tag is not None:
-            params['tag'] = tag
-        if type is not None:
-            params['type'] = type
+        params: dict[str, Any] = {
+            'limit': limit,
+            'page': page,
+            **without_none({'query': query, 'tag': tag, 'type': type}),
+        }
         payload: Any = self._client.get('/api/search', params=params).json()
         if not include_metadata:
             return cast('dict[str, Any]', payload)
@@ -154,7 +154,7 @@ class GrafanaToolSet:
         dashboard JSON (panels, variables, etc.).
         """
         u = _coerce_uid(uid, field='uid')
-        return self._client.get(f'/api/dashboards/uid/{u}').json()
+        return self._client.get(f'/api/dashboards/uid/{segment(u)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_or_update_dashboard(
@@ -172,13 +172,12 @@ class GrafanaToolSet:
         dict must include its ``uid`` and ``id``; set ``overwrite=True``
         to allow replacing.
         """
-        if not dashboard:
-            raise ValueError('dashboard is required')
-        body: dict[str, Any] = {'dashboard': dashboard, 'overwrite': overwrite}
-        if folder_uid is not None:
-            body['folderUid'] = folder_uid
-        if message is not None:
-            body['message'] = message
+        require(dashboard=dashboard)
+        body: dict[str, Any] = {
+            'dashboard': dashboard,
+            'overwrite': overwrite,
+            **without_none({'folderUid': folder_uid, 'message': message}),
+        }
         return self._client.post('/api/dashboards/db', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -189,7 +188,7 @@ class GrafanaToolSet:
         string UID or a dashboard dict.
         """
         u = _coerce_uid(uid, field='uid')
-        return self._client.delete(f'/api/dashboards/uid/{u}').json()
+        return self._client.delete(f'/api/dashboards/uid/{segment(u)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_folders(
@@ -245,13 +244,11 @@ class GrafanaToolSet:
         Returns the new folder resource (with its server-assigned UID if
         none was provided).
         """
-        if not title:
-            raise ValueError('title is required')
-        body: dict[str, Any] = {'title': title}
-        if uid is not None:
-            body['uid'] = uid
-        if parent_uid is not None:
-            body['parentUid'] = parent_uid
+        require(title=title)
+        body: dict[str, Any] = {
+            'title': title,
+            **without_none({'uid': uid, 'parentUid': parent_uid}),
+        }
         return self._client.post('/api/folders', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -279,17 +276,19 @@ class GrafanaToolSet:
         Returns ``{"id": ..., "message": ...}``. Use for marking
         deploys, incident windows, or other notable events.
         """
-        if not text or not time:
-            raise ValueError('text and time are required')
-        body: dict[str, Any] = {'text': text, 'time': time}
-        if time_end is not None:
-            body['timeEnd'] = time_end
-        if tags is not None:
-            body['tags'] = tags
-        if dashboard_uid is not None:
-            body['dashboardUID'] = dashboard_uid
-        if panel_id is not None:
-            body['panelId'] = panel_id
+        require(text=text, time=time)
+        body: dict[str, Any] = {
+            'text': text,
+            'time': time,
+            **without_none(
+                {
+                    'timeEnd': time_end,
+                    'tags': tags,
+                    'dashboardUID': dashboard_uid,
+                    'panelId': panel_id,
+                }
+            ),
+        }
         return self._client.post('/api/annotations', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from typing import Any, cast
-from urllib.parse import quote
 
 from maivn import toolify, toolset
 
@@ -14,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: - Constants
 
@@ -68,12 +69,11 @@ class DiscordToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not token:
-            raise ValueError('token is required')
+        require(token=token)
         if token_type not in {'Bot', 'Bearer'}:
             raise ValueError('token_type must be Bot or Bearer')
         self.connection = connection
-        self._version = api_version
+        self._version = segment(api_version)
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
             auth=ApiKeyAuth(token, header='Authorization', prefix=token_type),
@@ -123,11 +123,10 @@ class DiscordToolSet:
         :meth:`list_guild_channels` or :meth:`list_guild_members`. Set
         ``include_metadata=False`` for the raw Discord response.
         """
-        params: dict[str, Any] = {'limit': limit}
-        if before is not None:
-            params['before'] = before
-        if after is not None:
-            params['after'] = after
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'before': before, 'after': after}),
+        }
         payload: Any = self._client.get(self._v('/users/@me/guilds'), params=params).json()
         if not include_metadata:
             return payload
@@ -156,9 +155,8 @@ class DiscordToolSet:
         ``guild_id`` is the raw Discord snowflake; obtain it via
         :meth:`list_current_user_guilds` with ``include_ids=True``.
         """
-        if not guild_id:
-            raise ValueError('guild_id is required')
-        return self._client.get(self._v(f'/guilds/{guild_id}')).json()
+        require(guild_id=guild_id)
+        return self._client.get(self._v(f'/guilds/{segment(guild_id)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_guild_channels(
@@ -175,9 +173,8 @@ class DiscordToolSet:
         ``include_ids=True`` to receive ``channel_id`` for follow-up message
         tools. ``include_metadata=False`` returns the raw response.
         """
-        if not guild_id:
-            raise ValueError('guild_id is required')
-        payload: Any = self._client.get(self._v(f'/guilds/{guild_id}/channels')).json()
+        require(guild_id=guild_id)
+        payload: Any = self._client.get(self._v(f'/guilds/{segment(guild_id)}/channels')).json()
         if not include_metadata:
             return payload
 
@@ -216,19 +213,19 @@ class DiscordToolSet:
         Returns the raw Discord member-list response (each entry has ``user``
         and ``roles``).
         """
-        if not guild_id:
-            raise ValueError('guild_id is required')
+        require(guild_id=guild_id)
         params: dict[str, Any] = {'limit': limit}
         if after is not None:
             params['after'] = after
-        return self._client.get(self._v(f'/guilds/{guild_id}/members'), params=params).json()
+        return self._client.get(
+            self._v(f'/guilds/{segment(guild_id)}/members'), params=params
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_channel(self, channel_id: str) -> dict[str, Any]:
         """Return a channel's metadata."""
-        if not channel_id:
-            raise ValueError('channel_id is required')
-        return self._client.get(self._v(f'/channels/{channel_id}')).json()
+        require(channel_id=channel_id)
+        return self._client.get(self._v(f'/channels/{segment(channel_id)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_messages(
@@ -254,15 +251,12 @@ class DiscordToolSet:
         ``include_metadata=False`` returns the raw Discord response.
         """
         resolved = self._resolve_channel(channel_id)
-        params: dict[str, Any] = {'limit': limit}
-        if before is not None:
-            params['before'] = before
-        if after is not None:
-            params['after'] = after
-        if around is not None:
-            params['around'] = around
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'before': before, 'after': after, 'around': around}),
+        }
         payload: Any = self._client.get(
-            self._v(f'/channels/{resolved}/messages'), params=params
+            self._v(f'/channels/{segment(resolved)}/messages'), params=params
         ).json()
         if not include_metadata:
             return payload
@@ -300,7 +294,7 @@ class DiscordToolSet:
         resolved_channel = self._resolve_channel(channel_id)
         resolved_message = self._resolve_message_id(message_id)
         return self._client.get(
-            self._v(f'/channels/{resolved_channel}/messages/{resolved_message}')
+            self._v(f'/channels/{segment(resolved_channel)}/messages/{segment(resolved_message)}')
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -324,16 +318,20 @@ class DiscordToolSet:
         resolved = self._resolve_channel(channel_id)
         if not content and not embeds:
             raise ValueError('content or embeds is required')
-        body: dict[str, Any] = {'tts': tts}
-        if content is not None:
-            body['content'] = content
-        if embeds is not None:
-            body['embeds'] = embeds
-        if components is not None:
-            body['components'] = components
-        if message_reference is not None:
-            body['message_reference'] = message_reference
-        return self._client.post(self._v(f'/channels/{resolved}/messages'), json=body).json()
+        body: dict[str, Any] = {
+            'tts': tts,
+            **without_none(
+                {
+                    'content': content,
+                    'embeds': embeds,
+                    'components': components,
+                    'message_reference': message_reference,
+                }
+            ),
+        }
+        return self._client.post(
+            self._v(f'/channels/{segment(resolved)}/messages'), json=body
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def edit_message(
@@ -351,15 +349,12 @@ class DiscordToolSet:
         """
         resolved_channel = self._resolve_channel(channel_id)
         resolved_message = self._resolve_message_id(message_id)
-        body: dict[str, Any] = {}
-        if content is not None:
-            body['content'] = content
-        if embeds is not None:
-            body['embeds'] = embeds
+        body: dict[str, Any] = without_none({'content': content, 'embeds': embeds})
         if not body:
             raise ValueError('content or embeds is required')
         return self._client.patch(
-            self._v(f'/channels/{resolved_channel}/messages/{resolved_message}'), json=body
+            self._v(f'/channels/{segment(resolved_channel)}/messages/{segment(resolved_message)}'),
+            json=body,
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -372,7 +367,7 @@ class DiscordToolSet:
         resolved_channel = self._resolve_channel(channel_id)
         resolved_message = self._resolve_message_id(message_id)
         response = self._client.delete(
-            self._v(f'/channels/{resolved_channel}/messages/{resolved_message}')
+            self._v(f'/channels/{segment(resolved_channel)}/messages/{segment(resolved_message)}')
         )
         return {'message_id': resolved_message, 'deleted': True, 'status': response.status}
 
@@ -390,12 +385,11 @@ class DiscordToolSet:
         """
         resolved_channel = self._resolve_channel(channel_id)
         resolved_message = self._resolve_message_id(message_id)
-        if not emoji:
-            raise ValueError('emoji is required')
+        require(emoji=emoji)
         response = self._client.put(
             self._v(
-                f'/channels/{resolved_channel}/messages/{resolved_message}/reactions/'
-                f'{quote(emoji, safe="")}/@me'
+                f'/channels/{segment(resolved_channel)}/messages/{segment(resolved_message)}/reactions/'
+                f'{segment(emoji)}/@me'
             )
         )
         return {'status': response.status, 'reacted': True}
@@ -407,8 +401,7 @@ class DiscordToolSet:
         Returns the DM channel resource; pass ``channel.id`` to
         :meth:`create_message` to send the DM.
         """
-        if not recipient_id:
-            raise ValueError('recipient_id is required')
+        require(recipient_id=recipient_id)
         return self._client.post(
             self._v('/users/@me/channels'),
             json={'recipient_id': recipient_id},
@@ -423,10 +416,11 @@ class DiscordToolSet:
         role_id: str,
     ) -> dict[str, Any]:
         """Grant a role to a guild member."""
-        if not guild_id or not user_id or not role_id:
-            raise ValueError('guild_id, user_id, and role_id are required')
+        require(guild_id=guild_id, user_id=user_id, role_id=role_id)
         response = self._client.put(
-            self._v(f'/guilds/{guild_id}/members/{user_id}/roles/{role_id}')
+            self._v(
+                f'/guilds/{segment(guild_id)}/members/{segment(user_id)}/roles/{segment(role_id)}'
+            )
         )
         return {'status': response.status, 'granted': True}
 
@@ -442,9 +436,10 @@ class DiscordToolSet:
         Destructive: the member is removed from the server. Confirm with the
         user before calling.
         """
-        if not guild_id or not user_id:
-            raise ValueError('guild_id and user_id are required')
-        response = self._client.delete(self._v(f'/guilds/{guild_id}/members/{user_id}'))
+        require(guild_id=guild_id, user_id=user_id)
+        response = self._client.delete(
+            self._v(f'/guilds/{segment(guild_id)}/members/{segment(user_id)}')
+        )
         return {'user_id': user_id, 'removed': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -463,21 +458,14 @@ class DiscordToolSet:
         Returns the new message resource if the webhook returns one,
         otherwise ``{"status": <http-status>}``.
         """
-        if not webhook_id or not webhook_token:
-            raise ValueError('webhook_id and webhook_token are required')
+        require(webhook_id=webhook_id, webhook_token=webhook_token)
         if not content and not embeds:
             raise ValueError('content or embeds is required')
-        body: dict[str, Any] = {}
-        if content is not None:
-            body['content'] = content
-        if embeds is not None:
-            body['embeds'] = embeds
-        if username is not None:
-            body['username'] = username
-        if avatar_url is not None:
-            body['avatar_url'] = avatar_url
+        body: dict[str, Any] = without_none(
+            {'content': content, 'embeds': embeds, 'username': username, 'avatar_url': avatar_url}
+        )
         response = self._client.post(
-            self._v(f'/webhooks/{webhook_id}/{webhook_token}'),
+            self._v(f'/webhooks/{segment(webhook_id)}/{segment(webhook_token)}'),
             json=body,
         )
         try:

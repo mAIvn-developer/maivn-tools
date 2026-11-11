@@ -13,6 +13,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -46,8 +47,7 @@ class SerpAPIToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -85,15 +85,12 @@ class SerpAPIToolSet:
         if num < 1:
             raise ValueError('num must be positive')
         capped_num = min(num, _MAX_SEARCH_RESULTS)
-        params: dict[str, Any] = {'q': q, 'engine': engine, 'num': capped_num}
-        if location is not None:
-            params['location'] = location
-        if hl is not None:
-            params['hl'] = hl
-        if gl is not None:
-            params['gl'] = gl
-        if start is not None:
-            params['start'] = start
+        params: dict[str, Any] = {
+            'q': q,
+            'engine': engine,
+            'num': capped_num,
+            **without_none({'location': location, 'hl': hl, 'gl': gl, 'start': start}),
+        }
         return cast('dict[str, Any]', self._client.get('/search', params=params).json())
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

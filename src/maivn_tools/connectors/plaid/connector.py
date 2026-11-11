@@ -18,6 +18,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._summaries import format_amount
+from ...runtime._payloads import require
 
 # Pinning ``Plaid-Version`` makes response shapes deterministic instead of
 # depending on the account's Dashboard default. ``2020-09-14`` is the current
@@ -25,18 +27,6 @@ from ...runtime.http import HttpClient, HttpTransport
 DEFAULT_PLAID_VERSION = '2020-09-14'
 
 # MARK: Helpers
-
-
-def _format_amount(amount: Any, iso_currency: Any) -> str:
-    """Format a Plaid amount as ``"12.34 USD"``."""
-    if amount is None:
-        return ''
-    try:
-        amount_float = float(amount)
-    except (TypeError, ValueError):
-        return ''
-    code = str(iso_currency or '').upper()
-    return f'{amount_float:.2f} {code}'.strip()
 
 
 # MARK: ToolSet
@@ -73,8 +63,7 @@ class PlaidToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not client_id or not secret:
-            raise ValueError('client_id and secret are required')
+        require(client_id=client_id, secret=secret)
         if environment not in {'sandbox', 'production'}:
             raise ValueError(
                 'environment must be sandbox or production '
@@ -215,7 +204,7 @@ class PlaidToolSet:
                 'transaction_ref': f'transaction_{index}',
                 'name': txn_dict.get('name', ''),
                 'merchant': txn_dict.get('merchant_name') or '',
-                'amount': _format_amount(txn_dict.get('amount'), txn_dict.get('iso_currency_code')),
+                'amount': format_amount(txn_dict.get('amount'), txn_dict.get('iso_currency_code')),
                 'date': txn_dict.get('date'),
                 'category': ' > '.join(category),
                 'pending': bool(txn_dict.get('pending')),

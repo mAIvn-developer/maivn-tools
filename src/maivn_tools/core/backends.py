@@ -15,7 +15,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, get_type_hints, runtime_checkable
 
 from maivn._internal.compat.tooling import preserve_public_tool_dependency_guidance
-from pydantic import TypeAdapter
+from pydantic import PydanticUserError, TypeAdapter
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
@@ -449,7 +449,9 @@ def _json_schema_for_parameter(
         try:
             adapter: TypeAdapter[object] = TypeAdapter(annotation)
             schema = adapter.json_schema()
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, PydanticUserError):
+            # PydanticUserError (an undefined forward reference, a Callable) is not a
+            # TypeError; without it here the documented fallback below never ran.
             pass
         else:
             if '$defs' in schema:

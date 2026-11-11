@@ -4,7 +4,7 @@
 These mirror the connector-owned, normalized shapes that the PostgreSQL,
 MySQL/MariaDB, SQLite, and SQL Server read tools build from raw DB-API rows.
 None of these tools return a raw provider payload: every shape here is
-constructed by the connector itself (the ``_paginate_summary`` summary
+constructed by the connector itself (the ``paginate_summary`` summary
 envelope, the ``_run_select`` query envelope, or an explicitly assembled
 dict), so the assignment planner and repair loop can resolve fields like
 ``table_ref``, ``row_count``, or ``primary_key`` without guessing.
@@ -22,7 +22,7 @@ from pydantic import JsonValue
 
 
 def _summary(item_key: str, item_schema: dict[str, JsonValue]) -> dict[str, JsonValue]:
-    """Build the ``_paginate_summary`` envelope schema.
+    """Build the ``paginate_summary`` envelope schema.
 
     Shape: ``{<item_key>: [...], returned: int, total: int, truncated: bool}``.
     """

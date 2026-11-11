@@ -13,11 +13,13 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_DATASETS_OUTPUT,
     LIST_MEMBERS_OUTPUT,
     LIST_WORKBOOKS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 # MARK: - Module helpers
 
@@ -61,8 +63,7 @@ class SigmaToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -182,9 +183,8 @@ class SigmaToolSet:
         ``list_workbooks(include_ids=True)``. The ID is an internal handle
         and should not appear in final answers.
         """
-        if not workbook_id:
-            raise ValueError('workbook_id is required')
-        result: dict[str, Any] = self._client.get(f'/v2/workbooks/{workbook_id}').json()
+        require(workbook_id=workbook_id)
+        result: dict[str, Any] = self._client.get(f'/v2/workbooks/{segment(workbook_id)}').json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -210,23 +210,23 @@ class SigmaToolSet:
         ``export_as`` selects the member email to apply row-level security
         for. These optional body fields are only sent when provided.
         """
-        if not workbook_id or not format:
-            raise ValueError('workbook_id and format are required')
+        require(workbook_id=workbook_id, format=format)
         if format not in {'csv', 'json', 'jsonl', 'pdf', 'png', 'xlsx'}:
             raise ValueError('format must be csv/json/jsonl/pdf/png/xlsx')
-        body: dict[str, Any] = {'format': format}
-        if element_id is not None:
-            body['elementId'] = element_id
-        if parameters is not None:
-            body['parameters'] = parameters
-        if row_limit is not None:
-            body['rowLimit'] = row_limit
-        if offset is not None:
-            body['offset'] = offset
-        if export_as is not None:
-            body['exportAs'] = export_as
+        body: dict[str, Any] = {
+            'format': format,
+            **without_none(
+                {
+                    'elementId': element_id,
+                    'parameters': parameters,
+                    'rowLimit': row_limit,
+                    'offset': offset,
+                    'exportAs': export_as,
+                }
+            ),
+        }
         result: dict[str, Any] = self._client.post(
-            f'/v2/workbooks/{workbook_id}/export', json=body
+            f'/v2/workbooks/{segment(workbook_id)}/export', json=body
         ).json()
         return result
 
@@ -277,9 +277,8 @@ class SigmaToolSet:
         ``dataset_id`` is the raw Sigma dataset ID. The ID is an internal
         handle and should not appear in final answers.
         """
-        if not dataset_id:
-            raise ValueError('dataset_id is required')
-        result: dict[str, Any] = self._client.get(f'/v2/datasets/{dataset_id}').json()
+        require(dataset_id=dataset_id)
+        result: dict[str, Any] = self._client.get(f'/v2/datasets/{segment(dataset_id)}').json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -358,8 +357,7 @@ class SigmaToolSet:
         For per-user embed-user provisioning, use the JWT-signed embed URL
         flow rather than the deprecated v1 secure Embed-API.
         """
-        if not workbook_id:
-            raise ValueError('workbook_id is required')
+        require(workbook_id=workbook_id)
         if source_type not in {'workbook', 'page', 'element'}:
             raise ValueError('source_type must be workbook/page/element')
         body: dict[str, Any] = {
@@ -369,6 +367,6 @@ class SigmaToolSet:
         if source_id is not None:
             body['sourceId'] = source_id
         result: dict[str, Any] = self._client.post(
-            f'/v2/workbooks/{workbook_id}/embeds', json=body
+            f'/v2/workbooks/{segment(workbook_id)}/embeds', json=body
         ).json()
         return result

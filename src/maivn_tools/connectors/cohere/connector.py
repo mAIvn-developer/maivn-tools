@@ -13,6 +13,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -46,8 +47,7 @@ class CohereToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -82,15 +82,18 @@ class CohereToolSet:
         """
         if not model or not messages:
             raise ValueError('model and messages must be non-empty')
-        body: dict[str, Any] = {'model': model, 'messages': messages}
-        if temperature is not None:
-            body['temperature'] = temperature
-        if tools is not None:
-            body['tools'] = tools
-        if max_tokens is not None:
-            body['max_tokens'] = max_tokens
-        if stream is not None:
-            body['stream'] = stream
+        body: dict[str, Any] = {
+            'model': model,
+            'messages': messages,
+            **without_none(
+                {
+                    'temperature': temperature,
+                    'tools': tools,
+                    'max_tokens': max_tokens,
+                    'stream': stream,
+                }
+            ),
+        }
         return self._client.post('/v2/chat', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))

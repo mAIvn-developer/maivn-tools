@@ -12,6 +12,7 @@ from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
 from .output_schemas import LIST_SECRETS_OUTPUT
+from ...runtime._payloads import require
 
 # MARK: - Constants
 
@@ -92,8 +93,7 @@ class BitwardenToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token or not organization_id:
-            raise ValueError('access_token and organization_id are required')
+        require(access_token=access_token, organization_id=organization_id)
         self.connection = connection
         self._org_id = organization_id
         headers: dict[str, str] = {
@@ -249,8 +249,7 @@ class BitwardenToolSet:
         resource. Confirm with the user before creating secrets that grant
         access to live systems.
         """
-        if not key or not value:
-            raise ValueError('key and value are required')
+        require(key=key, value=value)
         body: dict[str, Any] = {
             'key': key,
             'value': value,
@@ -273,19 +272,31 @@ class BitwardenToolSet:
     ) -> dict[str, Any]:
         """Update a secret. ``secret_id`` accepts dict or string.
 
-        Calls ``PUT /rest/api/1/secret``. The SDK-server requires the full
-        key/value/note on update, so any field left as ``None`` is sent as an
-        empty string. Returns the updated (decrypted) secret resource.
-        Confirm with the user before rotating production values.
+        Calls ``PUT /rest/api/1/secret``. The SDK-server replaces the whole
+        key/value/note on update, so fields not given are first read from the
+        current secret (``GET /rest/api/1/secret``) and sent unchanged.
+        Returns the updated (decrypted) secret resource. Confirm with the user
+        before rotating production values.
         """
         resolved = self._resolve_secret_ids(secret_id)
         if key is None and value is None and note is None and project_ids is None:
             raise ValueError('at least one update field is required')
+        current: dict[str, Any] = {}
+        if key is None or value is None or note is None:
+            payload: Any = self._client.get(
+                f'{_API_PREFIX}/secret', json={'id': resolved[0]}
+            ).json()
+            envelope: Any = (
+                cast('dict[str, Any]', payload).get('data', payload)
+                if isinstance(payload, dict)
+                else {}
+            )
+            current = cast('dict[str, Any]', envelope) if isinstance(envelope, dict) else {}
         body: dict[str, Any] = {
             'id': resolved[0],
-            'key': key if key is not None else '',
-            'value': value if value is not None else '',
-            'note': note if note is not None else '',
+            'key': key if key is not None else current.get('key', ''),
+            'value': value if value is not None else current.get('value', ''),
+            'note': note if note is not None else current.get('note', ''),
             'organizationId': self._org_id,
         }
         if project_ids is not None:

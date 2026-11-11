@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from typing import Any, cast
-from urllib.parse import quote
 
 from maivn import toolify, toolset
 
@@ -14,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='airtable')
@@ -62,8 +63,7 @@ class AirtableToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -114,13 +114,12 @@ class AirtableToolSet:
         Use this to discover ``table_id`` values before calling
         :meth:`list_records`.
         """
-        if not base_id:
-            raise ValueError('base_id is required')
+        require(base_id=base_id)
         params: dict[str, Any] = {}
         if include is not None:
             params['include'] = include
         return self._client.get(
-            f'/v0/meta/bases/{base_id}/tables',
+            f'/v0/meta/bases/{segment(base_id)}/tables',
             params=params or None,
         ).json()
 
@@ -137,13 +136,12 @@ class AirtableToolSet:
 
         Returns the new table resource (``id``, ``name``, ``fields``).
         """
-        if not base_id or not name or not fields:
-            raise ValueError('base_id, name, and fields are required')
+        require(base_id=base_id, name=name, fields=fields)
         body: dict[str, Any] = {'name': name, 'fields': fields}
         if description is not None:
             body['description'] = description
         return self._client.post(
-            f'/v0/meta/bases/{base_id}/tables',
+            f'/v0/meta/bases/{segment(base_id)}/tables',
             json=body,
         ).json()
 
@@ -162,15 +160,14 @@ class AirtableToolSet:
 
         Returns the new field resource (``id``, ``name``, ``type``).
         """
-        if not base_id or not table_id or not name or not field_type:
-            raise ValueError('base_id, table_id, name, and field_type are required')
-        body: dict[str, Any] = {'name': name, 'type': field_type}
-        if options is not None:
-            body['options'] = options
-        if description is not None:
-            body['description'] = description
+        require(base_id=base_id, table_id=table_id, name=name, field_type=field_type)
+        body: dict[str, Any] = {
+            'name': name,
+            'type': field_type,
+            **without_none({'options': options, 'description': description}),
+        }
         return self._client.post(
-            f'/v0/meta/bases/{base_id}/tables/{table_id}/fields',
+            f'/v0/meta/bases/{segment(base_id)}/tables/{segment(table_id)}/fields',
             json=body,
         ).json()
 
@@ -210,8 +207,7 @@ class AirtableToolSet:
         Set ``include_metadata=False`` to receive the raw Airtable payload
         instead. Pagination is preserved via the ``offset`` cursor.
         """
-        if not base_id or not table_id_or_name:
-            raise ValueError('base_id and table_id_or_name are required')
+        require(base_id=base_id, table_id_or_name=table_id_or_name)
         if cell_format not in {'json', 'string'}:
             raise ValueError('cell_format must be json or string')
         if cell_format == 'string' and (time_zone is None or user_locale is None):
@@ -220,29 +216,28 @@ class AirtableToolSet:
             'pageSize': page_size,
             'cellFormat': cell_format,
             'returnFieldsByFieldId': str(return_fields_by_field_id).lower(),
+            **without_none(
+                {'view': view, 'fields[]': fields, 'filterByFormula': filter_by_formula}
+            ),
         }
-        if view is not None:
-            params['view'] = view
-        if fields is not None:
-            params['fields[]'] = fields
-        if filter_by_formula is not None:
-            params['filterByFormula'] = filter_by_formula
         if sort is not None:
             for i, s in enumerate(sort):
                 if 'field' in s:
                     params[f'sort[{i}][field]'] = s['field']
                 if 'direction' in s:
                     params[f'sort[{i}][direction]'] = s['direction']
-        if max_records is not None:
-            params['maxRecords'] = max_records
-        if offset is not None:
-            params['offset'] = offset
-        if time_zone is not None:
-            params['timeZone'] = time_zone
-        if user_locale is not None:
-            params['userLocale'] = user_locale
+        params.update(
+            without_none(
+                {
+                    'maxRecords': max_records,
+                    'offset': offset,
+                    'timeZone': time_zone,
+                    'userLocale': user_locale,
+                }
+            )
+        )
         payload: dict[str, Any] = self._client.get(
-            f'/v0/{base_id}/{quote(table_id_or_name, safe="")}',
+            f'/v0/{segment(base_id)}/{segment(table_id_or_name)}',
             params=params,
         ).json()
         if not include_metadata:
@@ -281,10 +276,9 @@ class AirtableToolSet:
         Pass ``record_id`` from a previous :meth:`list_records` call (use
         ``include_ids=True`` to retrieve it).
         """
-        if not base_id or not table_id_or_name or not record_id:
-            raise ValueError('base_id, table_id_or_name, and record_id are required')
+        require(base_id=base_id, table_id_or_name=table_id_or_name, record_id=record_id)
         return self._client.get(
-            f'/v0/{base_id}/{quote(table_id_or_name, safe="")}/{record_id}',
+            f'/v0/{segment(base_id)}/{segment(table_id_or_name)}/{segment(record_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -302,12 +296,11 @@ class AirtableToolSet:
         Each entry in ``records`` must be ``{"fields": {...}}``. Returns the
         Airtable response with created record IDs.
         """
-        if not base_id or not table_id_or_name or not records:
-            raise ValueError('base_id, table_id_or_name, and records are required')
+        require(base_id=base_id, table_id_or_name=table_id_or_name, records=records)
         if len(records) > 10:
             raise ValueError('Airtable accepts at most 10 records per create call')
         return self._client.post(
-            f'/v0/{base_id}/{quote(table_id_or_name, safe="")}',
+            f'/v0/{segment(base_id)}/{segment(table_id_or_name)}',
             json={
                 'records': records,
                 'typecast': typecast,
@@ -334,14 +327,13 @@ class AirtableToolSet:
         ``perform_upsert`` enables Airtable's upsert mode (requires a
         ``fieldsToMergeOn`` key).
         """
-        if not base_id or not table_id_or_name or not records:
-            raise ValueError('base_id, table_id_or_name, and records are required')
+        require(base_id=base_id, table_id_or_name=table_id_or_name, records=records)
         if len(records) > 10:
             raise ValueError('Airtable accepts at most 10 records per update call')
         body: dict[str, Any] = {'records': records, 'typecast': typecast}
         if perform_upsert is not None:
             body['performUpsert'] = perform_upsert
-        path = f'/v0/{base_id}/{quote(table_id_or_name, safe="")}'
+        path = f'/v0/{segment(base_id)}/{segment(table_id_or_name)}'
         response = (
             self._client.put(path, json=body) if replace else self._client.patch(path, json=body)
         )
@@ -362,13 +354,12 @@ class AirtableToolSet:
         :meth:`list_records` (``include_ids=True``) or :meth:`get_record`,
         or a mixed list.
         """
-        if not base_id or not table_id_or_name or not record_ids:
-            raise ValueError('base_id, table_id_or_name, and record_ids are required')
+        require(base_id=base_id, table_id_or_name=table_id_or_name, record_ids=record_ids)
         resolved = [self._extract_record_id(candidate) for candidate in record_ids]
         if len(resolved) > 10:
             raise ValueError('Airtable accepts at most 10 record IDs per delete call')
         return self._client.delete(
-            f'/v0/{base_id}/{quote(table_id_or_name, safe="")}',
+            f'/v0/{segment(base_id)}/{segment(table_id_or_name)}',
             params={'records[]': resolved},
         ).json()
 
@@ -389,13 +380,12 @@ class AirtableToolSet:
         Returns ``{"comments": [...], "offset": ...}``. Each comment has
         ``id``, ``text``, ``author``, and ``createdTime``.
         """
-        if not base_id or not table_id_or_name or not record_id:
-            raise ValueError('base_id, table_id_or_name, and record_id are required')
+        require(base_id=base_id, table_id_or_name=table_id_or_name, record_id=record_id)
         params: dict[str, Any] = {'pageSize': page_size}
         if offset is not None:
             params['offset'] = offset
         return self._client.get(
-            f'/v0/{base_id}/{quote(table_id_or_name, safe="")}/{record_id}/comments',
+            f'/v0/{segment(base_id)}/{segment(table_id_or_name)}/{segment(record_id)}/comments',
             params=params,
         ).json()
 
@@ -412,10 +402,9 @@ class AirtableToolSet:
 
         Returns the new comment resource.
         """
-        if not base_id or not table_id_or_name or not record_id or not text:
-            raise ValueError('base_id, table_id_or_name, record_id, and text are required')
+        require(base_id=base_id, table_id_or_name=table_id_or_name, record_id=record_id, text=text)
         return self._client.post(
-            f'/v0/{base_id}/{quote(table_id_or_name, safe="")}/{record_id}/comments',
+            f'/v0/{segment(base_id)}/{segment(table_id_or_name)}/{segment(record_id)}/comments',
             json={'text': text},
         ).json()
 
@@ -433,10 +422,14 @@ class AirtableToolSet:
         Destructive: removes the comment permanently. Confirm with the user
         first.
         """
-        if not base_id or not table_id_or_name or not record_id or not comment_id:
-            raise ValueError('base_id, table_id_or_name, record_id, and comment_id are required')
+        require(
+            base_id=base_id,
+            table_id_or_name=table_id_or_name,
+            record_id=record_id,
+            comment_id=comment_id,
+        )
         response = self._client.delete(
-            f'/v0/{base_id}/{quote(table_id_or_name, safe="")}/{record_id}/comments/{comment_id}',
+            f'/v0/{segment(base_id)}/{segment(table_id_or_name)}/{segment(record_id)}/comments/{segment(comment_id)}',
         )
         return {
             'comment_id': comment_id,
@@ -452,10 +445,9 @@ class AirtableToolSet:
 
         Returns ``{"webhooks": [{"id": ..., "notificationUrl": ...}]}``.
         """
-        if not base_id:
-            raise ValueError('base_id is required')
+        require(base_id=base_id)
         return self._client.get(
-            f'/v0/bases/{base_id}/webhooks',
+            f'/v0/bases/{segment(base_id)}/webhooks',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -471,10 +463,9 @@ class AirtableToolSet:
         Returns the webhook resource including a MAC secret. The secret is
         returned once; persist it before responding.
         """
-        if not base_id or not notification_url or not specification:
-            raise ValueError('base_id, notification_url, and specification are required')
+        require(base_id=base_id, notification_url=notification_url, specification=specification)
         return self._client.post(
-            f'/v0/bases/{base_id}/webhooks',
+            f'/v0/bases/{segment(base_id)}/webhooks',
             json={
                 'notificationUrl': notification_url,
                 'specification': specification,
@@ -492,10 +483,9 @@ class AirtableToolSet:
 
         Destructive: webhook deliveries stop immediately.
         """
-        if not base_id or not webhook_id:
-            raise ValueError('base_id and webhook_id are required')
+        require(base_id=base_id, webhook_id=webhook_id)
         response = self._client.delete(
-            f'/v0/bases/{base_id}/webhooks/{webhook_id}',
+            f'/v0/bases/{segment(base_id)}/webhooks/{segment(webhook_id)}',
         )
         return {
             'webhook_id': webhook_id,
@@ -513,15 +503,10 @@ class AirtableToolSet:
         limit: int | None = None,
     ) -> dict[str, Any]:
         """Fetch pending webhook payloads."""
-        if not base_id or not webhook_id:
-            raise ValueError('base_id and webhook_id are required')
-        params: dict[str, Any] = {}
-        if cursor is not None:
-            params['cursor'] = cursor
-        if limit is not None:
-            params['limit'] = limit
+        require(base_id=base_id, webhook_id=webhook_id)
+        params: dict[str, Any] = without_none({'cursor': cursor, 'limit': limit})
         return self._client.get(
-            f'/v0/bases/{base_id}/webhooks/{webhook_id}/payloads',
+            f'/v0/bases/{segment(base_id)}/webhooks/{segment(webhook_id)}/payloads',
             params=params or None,
         ).json()
 

@@ -12,6 +12,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -76,8 +78,7 @@ class AnthropicToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -122,21 +123,18 @@ class AnthropicToolSet:
             'model': model,
             'messages': messages,
             'max_tokens': max_tokens,
+            **without_none(
+                {
+                    'system': system,
+                    'temperature': temperature,
+                    'tools': tools,
+                    'tool_choice': tool_choice,
+                    'stop_sequences': stop_sequences,
+                    'metadata': metadata,
+                    'stream': stream,
+                }
+            ),
         }
-        if system is not None:
-            body['system'] = system
-        if temperature is not None:
-            body['temperature'] = temperature
-        if tools is not None:
-            body['tools'] = tools
-        if tool_choice is not None:
-            body['tool_choice'] = tool_choice
-        if stop_sequences is not None:
-            body['stop_sequences'] = stop_sequences
-        if metadata is not None:
-            body['metadata'] = metadata
-        if stream is not None:
-            body['stream'] = stream
         return self._client.post('/v1/messages', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -155,11 +153,11 @@ class AnthropicToolSet:
         """
         if not model or not messages:
             raise ValueError('model and messages must be non-empty')
-        body: dict[str, Any] = {'model': model, 'messages': messages}
-        if system is not None:
-            body['system'] = system
-        if tools is not None:
-            body['tools'] = tools
+        body: dict[str, Any] = {
+            'model': model,
+            'messages': messages,
+            **without_none({'system': system, 'tools': tools}),
+        }
         return self._client.post(
             '/v1/messages/count_tokens',
             json=body,
@@ -213,7 +211,7 @@ class AnthropicToolSet:
         """
         if not model_id:
             raise ValueError('model_id must be a non-empty string')
-        return self._client.get(f'/v1/models/{model_id}').json()
+        return self._client.get(f'/v1/models/{segment(model_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_message_batch(
@@ -243,7 +241,7 @@ class AnthropicToolSet:
         resolved = _resolve_id(batch_id, 'batch_id', 'id')
         if not resolved:
             raise ValueError('batch_id must be a non-empty string')
-        return self._client.get(f'/v1/messages/batches/{resolved}').json()
+        return self._client.get(f'/v1/messages/batches/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def cancel_batch(self, batch_id: Any) -> dict[str, Any]:
@@ -255,4 +253,4 @@ class AnthropicToolSet:
         resolved = _resolve_id(batch_id, 'batch_id', 'id')
         if not resolved:
             raise ValueError('batch_id must be a non-empty string')
-        return self._client.post(f'/v1/messages/batches/{resolved}/cancel').json()
+        return self._client.post(f'/v1/messages/batches/{segment(resolved)}/cancel').json()

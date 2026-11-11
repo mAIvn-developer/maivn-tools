@@ -17,6 +17,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._urls import require_provider_url
 
 WORKATO_API_URL = 'https://www.workato.com/api'
 
@@ -206,7 +208,9 @@ class WorkatoToolSet:
             params['prev'] = prev
         if status is not None:
             params['status'] = status
-        payload: Any = self._client.get(f'/recipes/{resolved_id}/jobs', params=params).json()
+        payload: Any = self._client.get(
+            f'/recipes/{segment(resolved_id)}/jobs', params=params
+        ).json()
         if raw:
             return payload
         items: list[Any] = cast(
@@ -236,5 +240,6 @@ class WorkatoToolSet:
         """
         if not trigger_url:
             raise ValueError('trigger_url must be a non-empty string')
+        require_provider_url(trigger_url, name='trigger_url', host_suffixes=('.workato.com',))
         response = HttpClient(transport=self._transport).post(trigger_url, json=payload or {})
         return {'status': response.status, 'delivered': True}

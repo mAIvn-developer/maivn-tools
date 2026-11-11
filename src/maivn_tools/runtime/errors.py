@@ -49,7 +49,24 @@ class ConnectorError(Exception):
 
 
 class TransportError(ConnectorError):
-    """Network-level failure that prevented a response from being received."""
+    """Network-level failure that prevented a response from being received.
+
+    ``request_sent`` is False only when the transport knows no byte of the
+    request left (a DNS failure, a refused connection, a failed TLS
+    handshake). A request that may have reached the provider is never
+    assumed unsent, so it is not replayed unless replaying is safe.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        detail: dict[str, Any] | None = None,
+        status: int | None = None,
+        request_sent: bool = True,
+    ) -> None:
+        super().__init__(message, detail=detail, status=status)
+        self.request_sent = request_sent
 
 
 class TimeoutError(TransportError):  # noqa: A001 - intentional public alias

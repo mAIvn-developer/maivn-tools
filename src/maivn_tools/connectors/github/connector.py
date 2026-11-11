@@ -39,6 +39,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._summaries import short_sha
 from .output_schemas import (
     LIST_BRANCHES_OUTPUT,
     LIST_COMMITS_OUTPUT,
@@ -51,12 +52,13 @@ from .output_schemas import (
     SEARCH_ISSUES_OUTPUT,
     SEARCH_REPOSITORIES_OUTPUT,
 )
+from ...runtime._payloads import as_dict, without_none
+from ...runtime._paths import path_segments, segment
 
 GITHUB_API_URL = 'https://api.github.com'
 GITHUB_ACCEPT_HEADER = 'application/vnd.github+json'
 GITHUB_API_VERSION = '2022-11-28'
 
-_SHA_DISPLAY_LEN = 7
 
 # A decoded GitHub JSON response is either an object or an array of objects.
 _JsonObject = dict[str, Any]
@@ -148,7 +150,7 @@ class GitHubToolSet:
         """
         # Case 1: dict (repo object from list/search)
         if isinstance(owner, dict) and repo is None:
-            owner_dict = GitHubToolSet._as_dict(owner)
+            owner_dict = as_dict(owner)
             full_name = owner_dict.get('full_name')
             if isinstance(full_name, str) and '/' in full_name:
                 owner_part, repo_part = full_name.split('/', 1)
@@ -156,7 +158,7 @@ class GitHubToolSet:
             owner_obj: Any = owner_dict.get('owner')
             owner_candidate: Any
             if isinstance(owner_obj, dict):
-                owner_obj_dict = GitHubToolSet._as_dict(owner_obj)
+                owner_obj_dict = as_dict(owner_obj)
                 owner_candidate = owner_obj_dict.get('login') or owner_obj_dict.get('name')
             else:
                 owner_candidate = owner_obj
@@ -181,7 +183,7 @@ class GitHubToolSet:
         if isinstance(issue_or_number, int):
             return issue_or_number
         if isinstance(issue_or_number, dict):
-            issue_dict = GitHubToolSet._as_dict(issue_or_number)
+            issue_dict = as_dict(issue_or_number)
             number = issue_dict.get('number') or issue_dict.get('issue_number')
             if isinstance(number, int):
                 return number
@@ -193,7 +195,7 @@ class GitHubToolSet:
         if isinstance(branch_or_dict, str) and branch_or_dict:
             return branch_or_dict
         if isinstance(branch_or_dict, dict):
-            branch_dict = GitHubToolSet._as_dict(branch_or_dict)
+            branch_dict = as_dict(branch_or_dict)
             name = branch_dict.get('name') or branch_dict.get('branch')
             if isinstance(name, str) and name:
                 return name
@@ -202,30 +204,13 @@ class GitHubToolSet:
     # MARK: - Summary helpers
 
     @staticmethod
-    def _short_sha(sha: Any) -> str:
-        if isinstance(sha, str) and sha:
-            return sha[:_SHA_DISPLAY_LEN]
-        return ''
-
-    @staticmethod
     def _user_login(user: Any) -> str:
         if isinstance(user, dict):
-            user_dict = GitHubToolSet._as_dict(user)
+            user_dict = as_dict(user)
             login = user_dict.get('login')
             if isinstance(login, str):
                 return login
         return ''
-
-    @staticmethod
-    def _as_dict(value: Any) -> dict[str, Any]:
-        """Return ``value`` as a typed dict, or an empty dict when it is not one.
-
-        ``isinstance`` narrows a dynamic value to ``dict[Unknown, Unknown]``;
-        the cast restores the first-party ``dict[str, Any]`` shape used here.
-        """
-        if isinstance(value, dict):
-            return cast('dict[str, Any]', value)
-        return {}
 
     @staticmethod
     def _label_name(label: Any) -> Any:
@@ -301,8 +286,8 @@ class GitHubToolSet:
         index: int,
         include_ids: bool,
     ) -> dict[str, Any]:
-        head = cls._as_dict(pr.get('head'))
-        base = cls._as_dict(pr.get('base'))
+        head = as_dict(pr.get('head'))
+        base = as_dict(pr.get('base'))
         head_ref = head.get('ref', '')
         base_ref = base.get('ref', '')
         summary: dict[str, Any] = {
@@ -335,15 +320,15 @@ class GitHubToolSet:
         index: int,
         include_ids: bool,
     ) -> dict[str, Any]:
-        commit_obj = cls._as_dict(commit.get('commit'))
+        commit_obj = as_dict(commit.get('commit'))
         author: Any = commit_obj.get('author')
         message: Any = commit_obj.get('message', '')
         sha: Any = commit.get('sha') or ''
-        author_dict = cls._as_dict(author)
+        author_dict = as_dict(author)
         summary: dict[str, Any] = {
             'commit_ref': f'commit_{index}',
             'sha': sha,
-            'short_sha': cls._short_sha(sha),
+            'short_sha': short_sha(sha),
             'message': (message or '').splitlines()[0] if message else '',
             'author': author_dict.get('name', '') if isinstance(author, dict) else '',
             'authored_at': author_dict.get('date', '') if isinstance(author, dict) else '',
@@ -361,13 +346,13 @@ class GitHubToolSet:
         index: int,
         include_ids: bool,
     ) -> dict[str, Any]:
-        commit = cls._as_dict(branch.get('commit'))
+        commit = as_dict(branch.get('commit'))
         sha = commit.get('sha', '')
         summary: dict[str, Any] = {
             'branch_ref': f'branch_{index}',
             'name': branch.get('name', ''),
             'sha': sha,
-            'short_sha': cls._short_sha(sha),
+            'short_sha': short_sha(sha),
             'protected': branch.get('protected', False),
         }
         if include_ids:
@@ -414,7 +399,7 @@ class GitHubToolSet:
             'conclusion': run.get('conclusion'),
             'event': run.get('event', ''),
             'branch': run.get('head_branch', ''),
-            'short_sha': cls._short_sha(sha),
+            'short_sha': short_sha(sha),
             'run_number': run.get('run_number'),
             'run_attempt': run.get('run_attempt'),
             'actor': cls._user_login(run.get('actor')),
@@ -498,7 +483,7 @@ class GitHubToolSet:
         if not include_metadata or not isinstance(raw, list):
             return raw
         summaries = [
-            self._repo_summary(self._as_dict(item), index=index, include_ids=include_ids)
+            self._repo_summary(as_dict(item), index=index, include_ids=include_ids)
             for index, item in enumerate(raw, start=1)
             if isinstance(item, dict)
         ]
@@ -517,7 +502,7 @@ class GitHubToolSet:
         Returns the raw GitHub repository resource.
         """
         owner_name, repo_name = self._resolve_repo(owner, repo)
-        return self._client.get(f'/repos/{owner_name}/{repo_name}').json()
+        return self._client.get(f'/repos/{segment(owner_name)}/{segment(repo_name)}').json()
 
     # MARK: - Issues
 
@@ -557,18 +542,15 @@ class GitHubToolSet:
             'state': state,
             'per_page': per_page,
             'page': page,
+            **without_none({'labels': labels, 'assignee': assignee}),
         }
-        if labels is not None:
-            params['labels'] = labels
-        if assignee is not None:
-            params['assignee'] = assignee
         raw: _JsonResponse = self._client.get(
-            f'/repos/{owner_name}/{repo_name}/issues', params=params
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/issues', params=params
         ).json()
         if not include_metadata or not isinstance(raw, list):
             return raw
         summaries = [
-            self._issue_summary(self._as_dict(item), index=index, include_ids=include_ids)
+            self._issue_summary(as_dict(item), index=index, include_ids=include_ids)
             for index, item in enumerate(raw, start=1)
             if isinstance(item, dict)
         ]
@@ -593,7 +575,9 @@ class GitHubToolSet:
         positionally. Returns the raw issue resource.
         """
         owner_name, repo_name, number = self._resolve_owner_repo_issue(owner, repo, issue_number)
-        return self._client.get(f'/repos/{owner_name}/{repo_name}/issues/{number}').json()
+        return self._client.get(
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/issues/{segment(number)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_issue(
@@ -622,7 +606,9 @@ class GitHubToolSet:
             payload['labels'] = list(labels)
         if assignees is not None:
             payload['assignees'] = list(assignees)
-        return self._client.post(f'/repos/{owner_name}/{repo_name}/issues', json=payload).json()
+        return self._client.post(
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/issues', json=payload
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def add_issue_comment(
@@ -640,7 +626,7 @@ class GitHubToolSet:
         if not body:
             raise ValueError('body must be a non-empty string')
         return self._client.post(
-            f'/repos/{owner}/{repo}/issues/{issue_number}/comments',
+            f'/repos/{segment(owner)}/{segment(repo)}/issues/{segment(issue_number)}/comments',
             json={'body': body},
         ).json()
 
@@ -677,18 +663,19 @@ class GitHubToolSet:
         owner_name, repo_name = self._resolve_repo(owner, repo)
         if per_page < 1 or per_page > 100:
             raise ValueError('per_page must be between 1 and 100')
-        params: dict[str, Any] = {'state': state, 'per_page': per_page, 'page': page}
-        if base is not None:
-            params['base'] = base
-        if head is not None:
-            params['head'] = head
+        params: dict[str, Any] = {
+            'state': state,
+            'per_page': per_page,
+            'page': page,
+            **without_none({'base': base, 'head': head}),
+        }
         raw: _JsonResponse = self._client.get(
-            f'/repos/{owner_name}/{repo_name}/pulls', params=params
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/pulls', params=params
         ).json()
         if not include_metadata or not isinstance(raw, list):
             return raw
         summaries = [
-            self._pr_summary(self._as_dict(item), index=index, include_ids=include_ids)
+            self._pr_summary(as_dict(item), index=index, include_ids=include_ids)
             for index, item in enumerate(raw, start=1)
             if isinstance(item, dict)
         ]
@@ -712,7 +699,9 @@ class GitHubToolSet:
         Returns the raw pull request resource.
         """
         owner_name, repo_name, number = self._resolve_owner_repo_issue(owner, repo, pull_number)
-        return self._client.get(f'/repos/{owner_name}/{repo_name}/pulls/{number}').json()
+        return self._client.get(
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/pulls/{segment(number)}'
+        ).json()
 
     # MARK: - Files and search
 
@@ -732,7 +721,9 @@ class GitHubToolSet:
         base64-encoded.
         """
         params = {'ref': ref} if ref else None
-        return self._client.get(f'/repos/{owner}/{repo}/contents/{path}', params=params).json()
+        return self._client.get(
+            f'/repos/{segment(owner)}/{segment(repo)}/contents/{_repo_path(path)}', params=params
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def search_code(
@@ -803,7 +794,7 @@ class GitHubToolSet:
             return cast('dict[str, Any]', raw)
         items: list[Any] = raw.get('items', []) if isinstance(raw, dict) else []
         summaries = [
-            self._issue_summary(self._as_dict(item), index=index, include_ids=include_ids)
+            self._issue_summary(as_dict(item), index=index, include_ids=include_ids)
             for index, item in enumerate(items, start=1)
             if isinstance(item, dict)
         ]
@@ -855,7 +846,7 @@ class GitHubToolSet:
             return cast('dict[str, Any]', raw)
         items: list[Any] = raw.get('items', []) if isinstance(raw, dict) else []
         summaries = [
-            self._repo_summary(self._as_dict(item), index=index, include_ids=include_ids)
+            self._repo_summary(as_dict(item), index=index, include_ids=include_ids)
             for index, item in enumerate(items, start=1)
             if isinstance(item, dict)
         ]
@@ -923,7 +914,7 @@ class GitHubToolSet:
         """
         # Pattern: update_issue(issue_dict, patch_dict)
         if isinstance(owner, dict) and isinstance(repo, dict) and issue_number is None:
-            patch = self._as_dict(repo)
+            patch = as_dict(repo)
             number = self._resolve_issue_number(owner)
             owner_name, repo_name = self._resolve_repo(owner)
             owner = owner_name
@@ -939,7 +930,7 @@ class GitHubToolSet:
         if not isinstance(patch, dict) or not patch:
             raise ValueError('patch must contain at least one field')
         return self._client.patch(
-            f'/repos/{owner}/{repo}/issues/{issue_number}',
+            f'/repos/{segment(owner)}/{segment(repo)}/issues/{segment(issue_number)}',
             json=patch,
         ).json()
 
@@ -956,7 +947,7 @@ class GitHubToolSet:
         """
         owner_name, repo_name, number = self._resolve_owner_repo_issue(owner, repo, issue_number)
         return self._client.patch(
-            f'/repos/{owner_name}/{repo_name}/issues/{number}',
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/issues/{segment(number)}',
             json={'state': 'closed'},
         ).json()
 
@@ -973,7 +964,7 @@ class GitHubToolSet:
         """
         owner_name, repo_name, number = self._resolve_owner_repo_issue(owner, repo, issue_number)
         return self._client.patch(
-            f'/repos/{owner_name}/{repo_name}/issues/{number}',
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/issues/{segment(number)}',
             json={'state': 'open'},
         ).json()
 
@@ -992,7 +983,7 @@ class GitHubToolSet:
         if not labels:
             raise ValueError('labels must contain at least one label')
         return self._client.post(
-            f'/repos/{owner}/{repo}/issues/{issue_number}/labels',
+            f'/repos/{segment(owner)}/{segment(repo)}/issues/{segment(issue_number)}/labels',
             json={'labels': list(labels)},
         ).json()
 
@@ -1011,7 +1002,7 @@ class GitHubToolSet:
         if not label:
             raise ValueError('label must be a non-empty string')
         self._client.delete(
-            f'/repos/{owner}/{repo}/issues/{issue_number}/labels/{label}',
+            f'/repos/{segment(owner)}/{segment(repo)}/issues/{segment(issue_number)}/labels/{segment(label)}',
         )
         return {'removed': label}
 
@@ -1031,7 +1022,7 @@ class GitHubToolSet:
         ``body``, and timestamps are the most useful fields.
         """
         return self._client.get(
-            f'/repos/{owner}/{repo}/issues/{issue_number}/comments',
+            f'/repos/{segment(owner)}/{segment(repo)}/issues/{segment(issue_number)}/comments',
             params={'per_page': per_page, 'page': page},
         ).json()
 
@@ -1051,7 +1042,7 @@ class GitHubToolSet:
         if not body:
             raise ValueError('body must be a non-empty string')
         return self._client.patch(
-            f'/repos/{owner}/{repo}/issues/comments/{comment_id}',
+            f'/repos/{segment(owner)}/{segment(repo)}/issues/comments/{segment(comment_id)}',
             json={'body': body},
         ).json()
 
@@ -1066,7 +1057,9 @@ class GitHubToolSet:
 
         Returns ``{"id": ..., "deleted": True}``.
         """
-        self._client.delete(f'/repos/{owner}/{repo}/issues/comments/{comment_id}')
+        self._client.delete(
+            f'/repos/{segment(owner)}/{segment(repo)}/issues/comments/{segment(comment_id)}'
+        )
         return {'id': comment_id, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -1090,7 +1083,7 @@ class GitHubToolSet:
         if lock_reason is not None:
             payload['lock_reason'] = lock_reason
         response = self._client.put(
-            f'/repos/{owner}/{repo}/issues/{issue_number}/lock',
+            f'/repos/{segment(owner)}/{segment(repo)}/issues/{segment(issue_number)}/lock',
             json=payload or None,
         )
         return {'locked': True, 'status': response.status}
@@ -1098,7 +1091,9 @@ class GitHubToolSet:
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def unlock_issue(self, owner: str, repo: str, issue_number: int) -> dict[str, Any]:
         """Unlock conversation on an issue or PR."""
-        response = self._client.delete(f'/repos/{owner}/{repo}/issues/{issue_number}/lock')
+        response = self._client.delete(
+            f'/repos/{segment(owner)}/{segment(repo)}/issues/{segment(issue_number)}/lock'
+        )
         return {'unlocked': True, 'status': response.status}
 
     # MARK: - Pull request mutations & reviews
@@ -1134,7 +1129,9 @@ class GitHubToolSet:
         }
         if body is not None:
             payload['body'] = body
-        return self._client.post(f'/repos/{owner_name}/{repo_name}/pulls', json=payload).json()
+        return self._client.post(
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/pulls', json=payload
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_pull_request(
@@ -1151,7 +1148,7 @@ class GitHubToolSet:
         if not patch:
             raise ValueError('patch must contain at least one field')
         return self._client.patch(
-            f'/repos/{owner}/{repo}/pulls/{pull_number}',
+            f'/repos/{segment(owner)}/{segment(repo)}/pulls/{segment(pull_number)}',
             json=patch,
         ).json()
 
@@ -1176,13 +1173,12 @@ class GitHubToolSet:
         owner_name, repo_name, number = self._resolve_owner_repo_issue(owner, repo, pull_number)
         if merge_method not in {'merge', 'squash', 'rebase'}:
             raise ValueError('merge_method must be merge, squash, or rebase')
-        payload: dict[str, Any] = {'merge_method': merge_method}
-        if commit_title is not None:
-            payload['commit_title'] = commit_title
-        if commit_message is not None:
-            payload['commit_message'] = commit_message
+        payload: dict[str, Any] = {
+            'merge_method': merge_method,
+            **without_none({'commit_title': commit_title, 'commit_message': commit_message}),
+        }
         return self._client.put(
-            f'/repos/{owner_name}/{repo_name}/pulls/{number}/merge',
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/pulls/{segment(number)}/merge',
             json=payload,
         ).json()
 
@@ -1203,7 +1199,7 @@ class GitHubToolSet:
         ``changes``, and ``patch`` (for small files).
         """
         return self._client.get(
-            f'/repos/{owner}/{repo}/pulls/{pull_number}/files',
+            f'/repos/{segment(owner)}/{segment(repo)}/pulls/{segment(pull_number)}/files',
             params={'per_page': per_page, 'page': page},
         ).json()
 
@@ -1223,7 +1219,7 @@ class GitHubToolSet:
         ``commit.message``, ``commit.author``, etc.
         """
         return self._client.get(
-            f'/repos/{owner}/{repo}/pulls/{pull_number}/commits',
+            f'/repos/{segment(owner)}/{segment(repo)}/pulls/{segment(pull_number)}/commits',
             params={'per_page': per_page, 'page': page},
         ).json()
 
@@ -1243,7 +1239,7 @@ class GitHubToolSet:
         COMMENTED), ``user.login``, ``body``, and ``submitted_at``.
         """
         return self._client.get(
-            f'/repos/{owner}/{repo}/pulls/{pull_number}/reviews',
+            f'/repos/{segment(owner)}/{segment(repo)}/pulls/{segment(pull_number)}/reviews',
             params={'per_page': per_page, 'page': page},
         ).json()
 
@@ -1266,17 +1262,11 @@ class GitHubToolSet:
         """
         if event is not None and event not in {'APPROVE', 'REQUEST_CHANGES', 'COMMENT', 'PENDING'}:
             raise ValueError('event must be APPROVE, REQUEST_CHANGES, COMMENT, or PENDING')
-        payload: dict[str, Any] = {}
-        if body is not None:
-            payload['body'] = body
-        if event is not None:
-            payload['event'] = event
-        if comments is not None:
-            payload['comments'] = comments
-        if commit_id is not None:
-            payload['commit_id'] = commit_id
+        payload: dict[str, Any] = without_none(
+            {'body': body, 'event': event, 'comments': comments, 'commit_id': commit_id}
+        )
         return self._client.post(
-            f'/repos/{owner}/{repo}/pulls/{pull_number}/reviews',
+            f'/repos/{segment(owner)}/{segment(repo)}/pulls/{segment(pull_number)}/reviews',
             json=payload,
         ).json()
 
@@ -1303,7 +1293,7 @@ class GitHubToolSet:
         if team_reviewers:
             payload['team_reviewers'] = list(team_reviewers)
         return self._client.post(
-            f'/repos/{owner}/{repo}/pulls/{pull_number}/requested_reviewers',
+            f'/repos/{segment(owner)}/{segment(repo)}/pulls/{segment(pull_number)}/requested_reviewers',
             json=payload,
         ).json()
 
@@ -1336,12 +1326,12 @@ class GitHubToolSet:
         if protected is not None:
             params['protected'] = str(protected).lower()
         raw: _JsonResponse = self._client.get(
-            f'/repos/{owner_name}/{repo_name}/branches', params=params
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/branches', params=params
         ).json()
         if not include_metadata or not isinstance(raw, list):
             return raw
         summaries = [
-            self._branch_summary(self._as_dict(item), index=index, include_ids=include_ids)
+            self._branch_summary(as_dict(item), index=index, include_ids=include_ids)
             for index, item in enumerate(raw, start=1)
             if isinstance(item, dict)
         ]
@@ -1355,7 +1345,9 @@ class GitHubToolSet:
         """
         if not branch:
             raise ValueError('branch must be a non-empty string')
-        return self._client.get(f'/repos/{owner}/{repo}/branches/{branch}').json()
+        return self._client.get(
+            f'/repos/{segment(owner)}/{segment(repo)}/branches/{path_segments(branch)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_branch(
@@ -1373,7 +1365,7 @@ class GitHubToolSet:
         if not branch or not sha:
             raise ValueError('branch and sha must be non-empty')
         return self._client.post(
-            f'/repos/{owner}/{repo}/git/refs',
+            f'/repos/{segment(owner)}/{segment(repo)}/git/refs',
             json={'ref': f'refs/heads/{branch}', 'sha': sha},
         ).json()
 
@@ -1400,7 +1392,9 @@ class GitHubToolSet:
         else:
             owner_name, repo_name = self._resolve_repo(owner, repo)
             branch_name = self._resolve_branch_name(branch)
-        self._client.delete(f'/repos/{owner_name}/{repo_name}/git/refs/heads/{branch_name}')
+        self._client.delete(
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/git/refs/heads/{path_segments(branch_name)}'
+        )
         return {'branch': branch_name, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -1442,12 +1436,12 @@ class GitHubToolSet:
             if value is not None:
                 params[name] = value
         raw: _JsonResponse = self._client.get(
-            f'/repos/{owner_name}/{repo_name}/commits', params=params
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/commits', params=params
         ).json()
         if not include_metadata or not isinstance(raw, list):
             return raw
         summaries = [
-            self._commit_summary(self._as_dict(item), index=index, include_ids=include_ids)
+            self._commit_summary(as_dict(item), index=index, include_ids=include_ids)
             for index, item in enumerate(raw, start=1)
             if isinstance(item, dict)
         ]
@@ -1461,7 +1455,9 @@ class GitHubToolSet:
         """
         if not ref:
             raise ValueError('ref must be a non-empty string')
-        return self._client.get(f'/repos/{owner}/{repo}/commits/{ref}').json()
+        return self._client.get(
+            f'/repos/{segment(owner)}/{segment(repo)}/commits/{path_segments(ref)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def compare_commits(
@@ -1478,7 +1474,9 @@ class GitHubToolSet:
         """
         if not base or not head:
             raise ValueError('base and head must be non-empty')
-        return self._client.get(f'/repos/{owner}/{repo}/compare/{base}...{head}').json()
+        return self._client.get(
+            f'/repos/{segment(owner)}/{segment(repo)}/compare/{path_segments(base)}...{path_segments(head)}'
+        ).json()
 
     # MARK: - Repository contents
 
@@ -1504,17 +1502,15 @@ class GitHubToolSet:
         """
         if not path or not message or not content_base64:
             raise ValueError('path, message, and content_base64 must be non-empty')
-        payload: dict[str, Any] = {'message': message, 'content': content_base64}
-        if branch is not None:
-            payload['branch'] = branch
-        if sha is not None:
-            payload['sha'] = sha
-        if committer is not None:
-            payload['committer'] = committer
-        if author is not None:
-            payload['author'] = author
+        payload: dict[str, Any] = {
+            'message': message,
+            'content': content_base64,
+            **without_none(
+                {'branch': branch, 'sha': sha, 'committer': committer, 'author': author}
+            ),
+        }
         return self._client.put(
-            f'/repos/{owner}/{repo}/contents/{path}',
+            f'/repos/{segment(owner)}/{segment(repo)}/contents/{_repo_path(path)}',
             json=payload,
         ).json()
 
@@ -1540,7 +1536,7 @@ class GitHubToolSet:
         if branch is not None:
             payload['branch'] = branch
         return self._client.delete(
-            f'/repos/{owner}/{repo}/contents/{path}',
+            f'/repos/{segment(owner)}/{segment(repo)}/contents/{_repo_path(path)}',
             json=payload,
         ).json()
 
@@ -1551,7 +1547,9 @@ class GitHubToolSet:
         Returns the contents resource (``content`` is base64-encoded).
         """
         params = {'ref': ref} if ref else None
-        return self._client.get(f'/repos/{owner}/{repo}/readme', params=params).json()
+        return self._client.get(
+            f'/repos/{segment(owner)}/{segment(repo)}/readme', params=params
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_tags(
@@ -1568,7 +1566,7 @@ class GitHubToolSet:
         ``zipball_url``, etc.
         """
         return self._client.get(
-            f'/repos/{owner}/{repo}/tags',
+            f'/repos/{segment(owner)}/{segment(repo)}/tags',
             params={'per_page': per_page, 'page': page},
         ).json()
 
@@ -1598,13 +1596,13 @@ class GitHubToolSet:
         if per_page < 1 or per_page > 100:
             raise ValueError('per_page must be between 1 and 100')
         raw: _JsonResponse = self._client.get(
-            f'/repos/{owner_name}/{repo_name}/releases',
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/releases',
             params={'per_page': per_page, 'page': page},
         ).json()
         if not include_metadata or not isinstance(raw, list):
             return raw
         summaries = [
-            self._release_summary(self._as_dict(item), index=index, include_ids=include_ids)
+            self._release_summary(as_dict(item), index=index, include_ids=include_ids)
             for index, item in enumerate(raw, start=1)
             if isinstance(item, dict)
         ]
@@ -1617,12 +1615,14 @@ class GitHubToolSet:
         ``release_id`` is the opaque GitHub release ID from
         :meth:`list_releases` (with ``include_ids=True``).
         """
-        return self._client.get(f'/repos/{owner}/{repo}/releases/{release_id}').json()
+        return self._client.get(
+            f'/repos/{segment(owner)}/{segment(repo)}/releases/{segment(release_id)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_latest_release(self, owner: str, repo: str) -> dict[str, Any]:
         """Return the most recent published, non-draft release."""
-        return self._client.get(f'/repos/{owner}/{repo}/releases/latest').json()
+        return self._client.get(f'/repos/{segment(owner)}/{segment(repo)}/releases/latest').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_release(
@@ -1648,14 +1648,11 @@ class GitHubToolSet:
             'tag_name': tag_name,
             'draft': draft,
             'prerelease': prerelease,
+            **without_none({'target_commitish': target_commitish, 'name': name, 'body': body}),
         }
-        if target_commitish is not None:
-            payload['target_commitish'] = target_commitish
-        if name is not None:
-            payload['name'] = name
-        if body is not None:
-            payload['body'] = body
-        return self._client.post(f'/repos/{owner}/{repo}/releases', json=payload).json()
+        return self._client.post(
+            f'/repos/{segment(owner)}/{segment(repo)}/releases', json=payload
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_release(
@@ -1669,14 +1666,16 @@ class GitHubToolSet:
         if not patch:
             raise ValueError('patch must contain at least one field')
         return self._client.patch(
-            f'/repos/{owner}/{repo}/releases/{release_id}',
+            f'/repos/{segment(owner)}/{segment(repo)}/releases/{segment(release_id)}',
             json=patch,
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_release(self, owner: str, repo: str, release_id: int) -> dict[str, Any]:
         """Delete a release. Destructive — confirm with the user."""
-        self._client.delete(f'/repos/{owner}/{repo}/releases/{release_id}')
+        self._client.delete(
+            f'/repos/{segment(owner)}/{segment(repo)}/releases/{segment(release_id)}'
+        )
         return {'id': release_id, 'deleted': True}
 
     # MARK: - Workflows & checks
@@ -1709,14 +1708,14 @@ class GitHubToolSet:
         if per_page < 1 or per_page > 100:
             raise ValueError('per_page must be between 1 and 100')
         raw: _JsonResponse = self._client.get(
-            f'/repos/{owner_name}/{repo_name}/actions/workflows',
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}/actions/workflows',
             params={'per_page': per_page, 'page': page},
         ).json()
         if not include_metadata or not isinstance(raw, dict):
             return cast('dict[str, Any]', raw)
         workflows: list[Any] = raw.get('workflows', [])
         summaries = [
-            self._workflow_summary(self._as_dict(item), index=index, include_ids=include_ids)
+            self._workflow_summary(as_dict(item), index=index, include_ids=include_ids)
             for index, item in enumerate(workflows, start=1)
             if isinstance(item, dict)
         ]
@@ -1755,20 +1754,22 @@ class GitHubToolSet:
         if per_page < 1 or per_page > 100:
             raise ValueError('per_page must be between 1 and 100')
         suffix = (
-            f'/actions/workflows/{workflow_id}/runs' if workflow_id is not None else '/actions/runs'
+            f'/actions/workflows/{segment(workflow_id)}/runs'
+            if workflow_id is not None
+            else '/actions/runs'
         )
         params: dict[str, Any] = {'per_page': per_page, 'page': page}
         for name, value in (('status', status), ('branch', branch), ('event', event)):
             if value is not None:
                 params[name] = value
         raw: _JsonResponse = self._client.get(
-            f'/repos/{owner_name}/{repo_name}{suffix}', params=params
+            f'/repos/{segment(owner_name)}/{segment(repo_name)}{suffix}', params=params
         ).json()
         if not include_metadata or not isinstance(raw, dict):
             return cast('dict[str, Any]', raw)
         runs: list[Any] = raw.get('workflow_runs', [])
         summaries = [
-            self._run_summary(self._as_dict(item), index=index, include_ids=include_ids)
+            self._run_summary(as_dict(item), index=index, include_ids=include_ids)
             for index, item in enumerate(runs, start=1)
             if isinstance(item, dict)
         ]
@@ -1784,18 +1785,24 @@ class GitHubToolSet:
 
         Returns the raw run resource.
         """
-        return self._client.get(f'/repos/{owner}/{repo}/actions/runs/{run_id}').json()
+        return self._client.get(
+            f'/repos/{segment(owner)}/{segment(repo)}/actions/runs/{segment(run_id)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def cancel_workflow_run(self, owner: str, repo: str, run_id: int) -> dict[str, Any]:
         """Cancel a running workflow."""
-        response = self._client.post(f'/repos/{owner}/{repo}/actions/runs/{run_id}/cancel')
+        response = self._client.post(
+            f'/repos/{segment(owner)}/{segment(repo)}/actions/runs/{segment(run_id)}/cancel'
+        )
         return {'cancelled': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def rerun_workflow(self, owner: str, repo: str, run_id: int) -> dict[str, Any]:
         """Re-run a workflow run."""
-        response = self._client.post(f'/repos/{owner}/{repo}/actions/runs/{run_id}/rerun')
+        response = self._client.post(
+            f'/repos/{segment(owner)}/{segment(repo)}/actions/runs/{segment(run_id)}/rerun'
+        )
         return {'rerun': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -1819,7 +1826,7 @@ class GitHubToolSet:
         if inputs is not None:
             payload['inputs'] = inputs
         response = self._client.post(
-            f'/repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches',
+            f'/repos/{segment(owner)}/{segment(repo)}/actions/workflows/{segment(workflow_id)}/dispatches',
             json=payload,
         )
         return {'dispatched': True, 'status': response.status}
@@ -1841,7 +1848,7 @@ class GitHubToolSet:
         if not ref:
             raise ValueError('ref must be a non-empty string')
         return self._client.get(
-            f'/repos/{owner}/{repo}/commits/{ref}/check-runs',
+            f'/repos/{segment(owner)}/{segment(repo)}/commits/{path_segments(ref)}/check-runs',
             params={'per_page': per_page, 'page': page},
         ).json()
 
@@ -1865,7 +1872,7 @@ class GitHubToolSet:
         if affiliation is not None:
             params['affiliation'] = affiliation
         return self._client.get(
-            f'/repos/{owner}/{repo}/collaborators',
+            f'/repos/{segment(owner)}/{segment(repo)}/collaborators',
             params=params,
         ).json()
 
@@ -1888,7 +1895,7 @@ class GitHubToolSet:
         if permission not in {'pull', 'triage', 'push', 'maintain', 'admin'}:
             raise ValueError('permission must be pull, triage, push, maintain, or admin')
         return self._client.put(
-            f'/repos/{owner}/{repo}/collaborators/{username}',
+            f'/repos/{segment(owner)}/{segment(repo)}/collaborators/{segment(username)}',
             json={'permission': permission},
         ).json()
 
@@ -1905,7 +1912,9 @@ class GitHubToolSet:
         """
         if not username:
             raise ValueError('username must be a non-empty string')
-        self._client.delete(f'/repos/{owner}/{repo}/collaborators/{username}')
+        self._client.delete(
+            f'/repos/{segment(owner)}/{segment(repo)}/collaborators/{segment(username)}'
+        )
         return {'username': username, 'removed': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -1930,13 +1939,13 @@ class GitHubToolSet:
         if per_page < 1 or per_page > 100:
             raise ValueError('per_page must be between 1 and 100')
         raw: _JsonResponse = self._client.get(
-            f'/orgs/{org}/repos',
+            f'/orgs/{segment(org)}/repos',
             params={'type': type, 'per_page': per_page, 'page': page},
         ).json()
         if not include_metadata or not isinstance(raw, list):
             return raw
         summaries = [
-            self._repo_summary(self._as_dict(item), index=index, include_ids=include_ids)
+            self._repo_summary(as_dict(item), index=index, include_ids=include_ids)
             for index, item in enumerate(raw, start=1)
             if isinstance(item, dict)
         ]
@@ -1957,7 +1966,7 @@ class GitHubToolSet:
         if not org:
             raise ValueError('org must be a non-empty string')
         return self._client.get(
-            f'/orgs/{org}/members',
+            f'/orgs/{segment(org)}/members',
             params={'per_page': per_page, 'page': page},
         ).json()
 
@@ -1976,7 +1985,7 @@ class GitHubToolSet:
         if not org:
             raise ValueError('org must be a non-empty string')
         return self._client.get(
-            f'/orgs/{org}/teams',
+            f'/orgs/{segment(org)}/teams',
             params={'per_page': per_page, 'page': page},
         ).json()
 
@@ -1995,7 +2004,7 @@ class GitHubToolSet:
         Returns raw repository resources for each fork.
         """
         return self._client.get(
-            f'/repos/{owner}/{repo}/forks',
+            f'/repos/{segment(owner)}/{segment(repo)}/forks',
             params={'sort': sort, 'per_page': per_page, 'page': page},
         ).json()
 
@@ -2012,13 +2021,9 @@ class GitHubToolSet:
 
         Returns the new fork's repository resource.
         """
-        payload: dict[str, Any] = {}
-        if organization is not None:
-            payload['organization'] = organization
-        if name is not None:
-            payload['name'] = name
+        payload: dict[str, Any] = without_none({'organization': organization, 'name': name})
         return self._client.post(
-            f'/repos/{owner}/{repo}/forks',
+            f'/repos/{segment(owner)}/{segment(repo)}/forks',
             json=payload or None,
         ).json()
 
@@ -2036,7 +2041,7 @@ class GitHubToolSet:
         Returns raw user resources — ``login`` is the stable identifier.
         """
         return self._client.get(
-            f'/repos/{owner}/{repo}/stargazers',
+            f'/repos/{segment(owner)}/{segment(repo)}/stargazers',
             params={'per_page': per_page, 'page': page},
         ).json()
 
@@ -2053,7 +2058,7 @@ class GitHubToolSet:
         """
         if not username:
             raise ValueError('username must be a non-empty string')
-        return self._client.get(f'/users/{username}').json()
+        return self._client.get(f'/users/{segment(username)}').json()
 
     # MARK: - Internal helpers
 
@@ -2107,3 +2112,9 @@ class GitHubToolSet:
             raise ValueError("full_name must be 'owner/repo'")
         owner, repo = full_name.split('/', 1)
         return owner, repo
+
+
+def _repo_path(value: str) -> str:
+    """Encode a repository file path; ``''`` (or ``'/'``) is the repository root."""
+    stripped = value.strip('/')
+    return path_segments(stripped) if stripped else ''

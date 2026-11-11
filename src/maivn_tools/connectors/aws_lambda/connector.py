@@ -13,7 +13,10 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._urls import require_dns_label
+from ...runtime._paths import segment
 from .._aws.sigv4 import SigV4Auth
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -76,11 +79,10 @@ class AmazonLambdaToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_key or not secret_key:
-            raise ValueError('access_key and secret_key are required')
+        require(access_key=access_key, secret_key=secret_key)
         self.connection = connection
         self._client = HttpClient(
-            base_url=f'https://lambda.{region}.amazonaws.com',
+            base_url=f'https://lambda.{require_dns_label(region, name="region")}.amazonaws.com',
             auth=SigV4Auth(
                 access_key=access_key,
                 secret_key=secret_key,
@@ -123,11 +125,10 @@ class AmazonLambdaToolSet:
             raise ValueError('max_items must be between 1 and 10000')
         if include_metadata:
             max_items = min(max_items, _SUMMARY_MAX)
-        params: dict[str, Any] = {'MaxItems': max_items}
-        if marker is not None:
-            params['Marker'] = marker
-        if function_version is not None:
-            params['FunctionVersion'] = function_version
+        params: dict[str, Any] = {
+            'MaxItems': max_items,
+            **without_none({'Marker': marker, 'FunctionVersion': function_version}),
+        }
         payload: dict[str, Any] = self._client.get('/2015-03-31/functions/', params=params).json()
         if not include_metadata:
             return payload
@@ -168,7 +169,7 @@ class AmazonLambdaToolSet:
         if qualifier is not None:
             params['Qualifier'] = qualifier
         return self._client.get(
-            f'/2015-03-31/functions/{name}',
+            f'/2015-03-31/functions/{segment(name)}',
             params=params or None,
         ).json()
 
@@ -205,7 +206,7 @@ class AmazonLambdaToolSet:
         }
         body = _json.dumps(payload).encode('utf-8') if payload is not None else b''
         response = self._client.post(
-            f'/2015-03-31/functions/{name}/invocations',
+            f'/2015-03-31/functions/{segment(name)}/invocations',
             params=params or None,
             data=body,
             headers=headers,
@@ -224,7 +225,8 @@ class AmazonLambdaToolSet:
             'body': response.text(),
         }
 
-    @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
+    # It can replace the execution role and environment variables.
+    @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def update_function_configuration(
         self,
         function_name: Any,
@@ -241,21 +243,19 @@ class AmazonLambdaToolSet:
         Returns the updated function configuration.
         """
         name = _coerce_function_name(function_name)
-        body: dict[str, Any] = {}
-        if environment is not None:
-            body['Environment'] = environment
-        if timeout is not None:
-            body['Timeout'] = timeout
-        if memory_size is not None:
-            body['MemorySize'] = memory_size
-        if handler is not None:
-            body['Handler'] = handler
-        if role is not None:
-            body['Role'] = role
+        body: dict[str, Any] = without_none(
+            {
+                'Environment': environment,
+                'Timeout': timeout,
+                'MemorySize': memory_size,
+                'Handler': handler,
+                'Role': role,
+            }
+        )
         if not body:
             raise ValueError('at least one update field is required')
         return self._client.put(
-            f'/2015-03-31/functions/{name}/configuration',
+            f'/2015-03-31/functions/{segment(name)}/configuration',
             json=body,
         ).json()
 
@@ -280,6 +280,8 @@ class AmazonLambdaToolSet:
         name = _coerce_function_name(function_name)
         if not zip_file and not s3_bucket and not image_uri:
             raise ValueError('Provide zip_file, s3_bucket/s3_key, or image_uri')
+        if s3_bucket and not s3_key:
+            raise ValueError('s3_key is required with s3_bucket')
         body: dict[str, Any] = {'Publish': publish}
         if zip_file is not None:
             body['ZipFile'] = base64.b64encode(zip_file).decode('ascii')
@@ -290,7 +292,7 @@ class AmazonLambdaToolSet:
                 body['S3ObjectVersion'] = s3_object_version
         if image_uri is not None:
             body['ImageUri'] = image_uri
-        return self._client.put(f'/2015-03-31/functions/{name}/code', json=body).json()
+        return self._client.put(f'/2015-03-31/functions/{segment(name)}/code', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_function(
@@ -309,7 +311,7 @@ class AmazonLambdaToolSet:
         if qualifier is not None:
             params['Qualifier'] = qualifier
         response = self._client.delete(
-            f'/2015-03-31/functions/{name}',
+            f'/2015-03-31/functions/{segment(name)}',
             params=params or None,
         )
         return {'status': response.status, 'deleted': True}
@@ -334,7 +336,7 @@ class AmazonLambdaToolSet:
         if marker is not None:
             params['Marker'] = marker
         return self._client.get(
-            f'/2015-03-31/functions/{name}/versions',
+            f'/2015-03-31/functions/{segment(name)}/versions',
             params=params,
         ).json()
 
@@ -352,13 +354,9 @@ class AmazonLambdaToolSet:
         require the published code match a specific SHA.
         """
         name = _coerce_function_name(function_name)
-        body: dict[str, Any] = {}
-        if description is not None:
-            body['Description'] = description
-        if code_sha256 is not None:
-            body['CodeSha256'] = code_sha256
+        body: dict[str, Any] = without_none({'Description': description, 'CodeSha256': code_sha256})
         return self._client.post(
-            f'/2015-03-31/functions/{name}/versions',
+            f'/2015-03-31/functions/{segment(name)}/versions',
             json=body or None,
         ).json()
 
@@ -382,7 +380,7 @@ class AmazonLambdaToolSet:
         if marker is not None:
             params['Marker'] = marker
         return self._client.get(
-            f'/2015-03-31/functions/{name}/aliases',
+            f'/2015-03-31/functions/{segment(name)}/aliases',
             params=params,
         ).json()
 
@@ -399,6 +397,6 @@ class AmazonLambdaToolSet:
         """
         name = _coerce_function_name(function_name)
         return self._client.put(
-            f'/2017-10-31/functions/{name}/concurrency',
+            f'/2017-10-31/functions/{segment(name)}/concurrency',
             json={'ReservedConcurrentExecutions': reserved_concurrent_executions},
         ).json()

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 from maivn import toolify, toolset
 
@@ -12,23 +12,21 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import text_id_from
+from ...runtime._paths import segment
 from ..google_workspace._shared import TokenSource, make_bearer_auth
+from ...runtime._payloads import without_none
 
 
 def _extract_sheet_id(candidate: Any) -> str:
     """Pull a Google Sheets ``spreadsheetId`` out of a raw string or sheet dict."""
-    if isinstance(candidate, str):
-        if not candidate:
-            raise ValueError('spreadsheet_id must be a non-empty string')
-        return candidate
-    if isinstance(candidate, dict):
-        candidate_dict = cast('dict[str, Any]', candidate)
-        for key in ('sheet_ref_id', 'spreadsheet_id', 'spreadsheetId', 'file_id', 'id'):
-            value: Any = candidate_dict.get(key)
-            if isinstance(value, str) and value:
-                return value
-        raise ValueError('dict candidate has no spreadsheet id')
-    raise ValueError('spreadsheet_id must be a string or a spreadsheet dict')
+    return text_id_from(
+        candidate,
+        ('sheet_ref_id', 'spreadsheet_id', 'spreadsheetId', 'file_id', 'id'),
+        'spreadsheet_id must be a string or a spreadsheet dict',
+        empty='spreadsheet_id must be a non-empty string',
+        missing='dict candidate has no spreadsheet id',
+    )
 
 
 @toolset(prefix='google_sheets')
@@ -100,7 +98,7 @@ class GoogleSheetsToolSet:
         if ranges is not None:
             params['ranges'] = ranges
         return self._client.get(
-            f'/v4/spreadsheets/{spreadsheet_id}',
+            f'/v4/spreadsheets/{segment(spreadsheet_id)}',
             params=params or None,
         ).json()
 
@@ -144,13 +142,17 @@ class GoogleSheetsToolSet:
         spreadsheet_id = _extract_sheet_id(spreadsheet_id)
         if not range:
             raise ValueError('range must be non-empty')
-        params: dict[str, Any] = {'majorDimension': major_dimension}
-        if value_render_option is not None:
-            params['valueRenderOption'] = value_render_option
-        if date_time_render_option is not None:
-            params['dateTimeRenderOption'] = date_time_render_option
+        params: dict[str, Any] = {
+            'majorDimension': major_dimension,
+            **without_none(
+                {
+                    'valueRenderOption': value_render_option,
+                    'dateTimeRenderOption': date_time_render_option,
+                }
+            ),
+        }
         return self._client.get(
-            f'/v4/spreadsheets/{spreadsheet_id}/values/{range}',
+            f'/v4/spreadsheets/{segment(spreadsheet_id)}/values/{segment(range)}',
             params=params,
         ).json()
 
@@ -178,7 +180,7 @@ class GoogleSheetsToolSet:
         if value_render_option is not None:
             params['valueRenderOption'] = value_render_option
         return self._client.get(
-            f'/v4/spreadsheets/{spreadsheet_id}/values:batchGet',
+            f'/v4/spreadsheets/{segment(spreadsheet_id)}/values:batchGet',
             params=params,
         ).json()
 
@@ -203,7 +205,7 @@ class GoogleSheetsToolSet:
         if value_input_option not in {'RAW', 'USER_ENTERED'}:
             raise ValueError('value_input_option must be RAW or USER_ENTERED')
         return self._client.put(
-            f'/v4/spreadsheets/{spreadsheet_id}/values/{range}',
+            f'/v4/spreadsheets/{segment(spreadsheet_id)}/values/{segment(range)}',
             params={'valueInputOption': value_input_option},
             json={'range': range, 'values': values, 'majorDimension': 'ROWS'},
         ).json()
@@ -226,7 +228,7 @@ class GoogleSheetsToolSet:
         if not range:
             raise ValueError('range must be non-empty')
         return self._client.post(
-            f'/v4/spreadsheets/{spreadsheet_id}/values/{range}:append',
+            f'/v4/spreadsheets/{segment(spreadsheet_id)}/values/{segment(range)}:append',
             params={
                 'valueInputOption': value_input_option,
                 'insertDataOption': insert_data_option,
@@ -248,7 +250,7 @@ class GoogleSheetsToolSet:
         if not range:
             raise ValueError('range must be non-empty')
         return self._client.post(
-            f'/v4/spreadsheets/{spreadsheet_id}/values/{range}:clear',
+            f'/v4/spreadsheets/{segment(spreadsheet_id)}/values/{segment(range)}:clear',
             json={},
         ).json()
 
@@ -270,7 +272,7 @@ class GoogleSheetsToolSet:
         if not requests:
             raise ValueError('requests must be non-empty')
         return self._client.post(
-            f'/v4/spreadsheets/{spreadsheet_id}:batchUpdate',
+            f'/v4/spreadsheets/{segment(spreadsheet_id)}:batchUpdate',
             json={'requests': requests},
         ).json()
 

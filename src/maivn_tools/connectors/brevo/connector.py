@@ -13,11 +13,13 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_CONTACTS_OUTPUT,
     LIST_EMAIL_CAMPAIGNS_OUTPUT,
     LIST_LISTS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 # MARK: ToolSet
 
@@ -46,8 +48,7 @@ class BrevoToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -146,25 +147,23 @@ class BrevoToolSet:
         """
         if not sender or not to:
             raise ValueError('sender and to must be non-empty')
-        body: dict[str, Any] = {'sender': sender, 'to': to}
-        if subject is not None:
-            body['subject'] = subject
-        if html_content is not None:
-            body['htmlContent'] = html_content
-        if text_content is not None:
-            body['textContent'] = text_content
-        if template_id is not None:
-            body['templateId'] = template_id
-        if params is not None:
-            body['params'] = params
-        if attachments is not None:
-            body['attachment'] = attachments
-        if reply_to is not None:
-            body['replyTo'] = reply_to
-        if tags is not None:
-            body['tags'] = tags
-        if scheduled_at is not None:
-            body['scheduledAt'] = scheduled_at
+        body: dict[str, Any] = {
+            'sender': sender,
+            'to': to,
+            **without_none(
+                {
+                    'subject': subject,
+                    'htmlContent': html_content,
+                    'textContent': text_content,
+                    'templateId': template_id,
+                    'params': params,
+                    'attachment': attachments,
+                    'replyTo': reply_to,
+                    'tags': tags,
+                    'scheduledAt': scheduled_at,
+                }
+            ),
+        }
         return self._client.post('/v3/smtp/email', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -213,7 +212,7 @@ class BrevoToolSet:
         """
         if not email_or_id:
             raise ValueError('email_or_id must be a non-empty string')
-        return self._client.get(f'/v3/contacts/{email_or_id}').json()
+        return self._client.get(f'/v3/contacts/{segment(email_or_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_contact(
@@ -231,11 +230,11 @@ class BrevoToolSet:
         """
         if not email:
             raise ValueError('email must be a non-empty string')
-        body: dict[str, Any] = {'email': email, 'updateEnabled': update_enabled}
-        if attributes is not None:
-            body['attributes'] = attributes
-        if list_ids is not None:
-            body['listIds'] = list_ids
+        body: dict[str, Any] = {
+            'email': email,
+            'updateEnabled': update_enabled,
+            **without_none({'attributes': attributes, 'listIds': list_ids}),
+        }
         return self._client.post('/v3/contacts', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -246,7 +245,7 @@ class BrevoToolSet:
         """
         if not email_or_id or not fields:
             raise ValueError('email_or_id and fields must be non-empty')
-        response = self._client.put(f'/v3/contacts/{email_or_id}', json=fields)
+        response = self._client.put(f'/v3/contacts/{segment(email_or_id)}', json=fields)
         return {'id': email_or_id, 'updated': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -258,7 +257,7 @@ class BrevoToolSet:
         """
         if not email_or_id:
             raise ValueError('email_or_id must be a non-empty string')
-        self._client.delete(f'/v3/contacts/{email_or_id}')
+        self._client.delete(f'/v3/contacts/{segment(email_or_id)}')
         return {'id': email_or_id, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -329,11 +328,11 @@ class BrevoToolSet:
         """
         if limit < 1 or limit > 1000:
             raise ValueError('limit must be between 1 and 1000')
-        params: dict[str, Any] = {'limit': limit, 'offset': offset}
-        if type is not None:
-            params['type'] = type
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = {
+            'limit': limit,
+            'offset': offset,
+            **without_none({'type': type, 'status': status}),
+        }
         payload: dict[str, Any] = self._client.get('/v3/emailCampaigns', params=params).json()
         if include_raw:
             return payload

@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_LISTS_OUTPUT, LIST_TEMPLATES_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='sendgrid')
@@ -40,8 +42,7 @@ class SendGridToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -155,14 +156,16 @@ class SendGridToolSet:
             contents.append({'type': 'text/html', 'value': html})
         if contents:
             body['content'] = contents
-        if template_id is not None:
-            body['template_id'] = template_id
-        if attachments is not None:
-            body['attachments'] = attachments
-        if categories is not None:
-            body['categories'] = categories
-        if send_at is not None:
-            body['send_at'] = send_at
+        body.update(
+            without_none(
+                {
+                    'template_id': template_id,
+                    'attachments': attachments,
+                    'categories': categories,
+                    'send_at': send_at,
+                }
+            )
+        )
         response = self._client.post('/v3/mail/send', json=body)
         return {'status': response.status, 'headers': dict(response.headers)}
 
@@ -226,7 +229,7 @@ class SendGridToolSet:
         """
         if not template_id:
             raise ValueError('template_id must be a non-empty string')
-        return self._client.get(f'/v3/templates/{template_id}').json()
+        return self._client.get(f'/v3/templates/{segment(template_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_template(self, *, name: str, generation: str = 'dynamic') -> dict[str, Any]:
@@ -247,7 +250,7 @@ class SendGridToolSet:
         """Permanently delete a template. Destructive — confirm with the user first."""
         if not template_id:
             raise ValueError('template_id must be a non-empty string')
-        self._client.delete(f'/v3/templates/{template_id}')
+        self._client.delete(f'/v3/templates/{segment(template_id)}')
         return {'id': template_id, 'deleted': True}
 
     # MARK: - Marketing contacts and lists
@@ -343,7 +346,7 @@ class SendGridToolSet:
         if not list_id:
             raise ValueError('list_id must be a non-empty string')
         self._client.delete(
-            f'/v3/marketing/lists/{list_id}',
+            f'/v3/marketing/lists/{segment(list_id)}',
             params={'delete_contacts': str(delete_contacts).lower()},
         )
         return {'id': list_id, 'deleted': True}
@@ -361,11 +364,7 @@ class SendGridToolSet:
 
         Returns the raw SendGrid payload. Times are Unix timestamps.
         """
-        params: dict[str, Any] = {}
-        if start_time is not None:
-            params['start_time'] = start_time
-        if end_time is not None:
-            params['end_time'] = end_time
+        params: dict[str, Any] = without_none({'start_time': start_time, 'end_time': end_time})
         return self._client.get(
             '/v3/suppression/bounces',
             params=params or None,
@@ -388,7 +387,7 @@ class SendGridToolSet:
         """
         if not email:
             raise ValueError('email must be a non-empty string')
-        self._client.delete(f'/v3/suppression/bounces/{email}')
+        self._client.delete(f'/v3/suppression/bounces/{segment(email)}')
         return {'email': email, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

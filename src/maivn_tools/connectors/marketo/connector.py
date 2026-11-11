@@ -13,6 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._urls import require_dns_label
+from ...runtime._paths import segment
+from ...runtime._payloads import require
 
 # MARK: Helpers
 
@@ -101,11 +104,10 @@ class MarketoToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not munchkin_id or not access_token:
-            raise ValueError('munchkin_id and access_token are required')
+        require(munchkin_id=munchkin_id, access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
-            base_url=f'https://{munchkin_id}.mktorest.com',
+            base_url=f'https://{require_dns_label(munchkin_id, name="munchkin_id")}.mktorest.com',
             auth=BearerTokenAuth(access_token),
             transport=transport,
             default_headers={
@@ -136,8 +138,7 @@ class MarketoToolSet:
         values to match. Use ``next_page_token`` from a prior response to
         page through results.
         """
-        if not filter_type or not filter_values:
-            raise ValueError('filter_type and filter_values are required')
+        require(filter_type=filter_type, filter_values=filter_values)
         params: dict[str, Any] = {
             'filterType': filter_type,
             'filterValues': ','.join(filter_values),
@@ -310,7 +311,9 @@ class MarketoToolSet:
         body: dict[str, Any] = {'input': {'leads': input}}
         if tokens is not None:
             body['input']['tokens'] = tokens
-        return self._client.post(f'/rest/v1/campaigns/{resolved_id}/trigger.json', json=body).json()
+        return self._client.post(
+            f'/rest/v1/campaigns/{segment(resolved_id)}/trigger.json', json=body
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_static_lists(
@@ -378,7 +381,7 @@ class MarketoToolSet:
             raise ValueError('list_id and input are required')
         lead_ids = _extract_lead_ids(input)
         return self._client.post(
-            f'/rest/v1/lists/{resolved_id}/leads.json',
+            f'/rest/v1/lists/{segment(resolved_id)}/leads.json',
             params={'id': lead_ids},
         ).json()
 
@@ -401,7 +404,7 @@ class MarketoToolSet:
             raise ValueError('list_id and input are required')
         lead_ids = _extract_lead_ids(input)
         return self._client.delete(
-            f'/rest/v1/lists/{resolved_id}/leads.json',
+            f'/rest/v1/lists/{segment(resolved_id)}/leads.json',
             params={'id': lead_ids},
         ).json()
 
@@ -419,8 +422,7 @@ class MarketoToolSet:
         ``createdAt``). Poll the export status / download endpoints
         separately to retrieve the extract.
         """
-        if not fields or not filter:
-            raise ValueError('fields and filter are required')
+        require(fields=fields, filter=filter)
         return self._client.post(
             '/bulk/v1/leads/export/create.json',
             json={'fields': fields, 'format': format, 'filter': filter},

@@ -12,6 +12,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -77,14 +79,13 @@ class PagerDutyToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._from_email = from_email
         self._routing_key = events_routing_key
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
-            auth=ApiKeyAuth(api_key, header='Authorization', prefix='Token token='),
+            auth=ApiKeyAuth(api_key, header='Authorization', prefix='Token token=', separator=''),
             transport=transport,
             default_headers={
                 'Accept': 'application/vnd.pagerduty+json;version=2',
@@ -134,11 +135,11 @@ class PagerDutyToolSet:
             raise ValueError('limit must be between 1 and 200')
         if include_metadata:
             limit = min(limit, _SUMMARY_MAX)
-        params: dict[str, Any] = {'limit': limit, 'offset': offset}
-        if statuses is not None:
-            params['statuses[]'] = statuses
-        if service_ids is not None:
-            params['service_ids[]'] = service_ids
+        params: dict[str, Any] = {
+            'limit': limit,
+            'offset': offset,
+            **without_none({'statuses[]': statuses, 'service_ids[]': service_ids}),
+        }
         payload: dict[str, Any] = self._client.get('/incidents', params=params).json()
         if not include_metadata:
             return payload
@@ -172,7 +173,7 @@ class PagerDutyToolSet:
         ``list_incidents(include_ids=True)``.
         """
         iid = _coerce_incident_id(incident_id)
-        result: dict[str, Any] = self._client.get(f'/incidents/{iid}').json()
+        result: dict[str, Any] = self._client.get(f'/incidents/{segment(iid)}').json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -192,11 +193,10 @@ class PagerDutyToolSet:
         resolve. Returns the updated incident resource.
         """
         iid = _coerce_incident_id(incident_id)
-        incident: dict[str, Any] = {'type': 'incident_reference'}
-        if status is not None:
-            incident['status'] = status
-        if assignments is not None:
-            incident['assignments'] = assignments
+        incident: dict[str, Any] = {
+            'type': 'incident_reference',
+            **without_none({'status': status, 'assignments': assignments}),
+        }
         if priority_id is not None:
             incident['priority'] = {'id': priority_id, 'type': 'priority_reference'}
         if resolution is not None:
@@ -204,7 +204,7 @@ class PagerDutyToolSet:
         if len(incident) == 1:
             raise ValueError('at least one update field is required')
         result: dict[str, Any] = self._client.put(
-            f'/incidents/{iid}',
+            f'/incidents/{segment(iid)}',
             json={'incident': incident},
             headers=self._require_from(),
         ).json()
@@ -234,8 +234,7 @@ class PagerDutyToolSet:
         Returns the new incident resource. ``service_id`` must be a valid
         PagerDuty service ID; use ``list_services`` first if unknown.
         """
-        if not title or not service_id:
-            raise ValueError('title and service_id are required')
+        require(title=title, service_id=service_id)
         if urgency not in {'high', 'low'}:
             raise ValueError('urgency must be high or low')
         incident: dict[str, Any] = {
@@ -273,8 +272,7 @@ class PagerDutyToolSet:
         """
         if not self._routing_key:
             raise ValueError('events_routing_key must be set in the constructor')
-        if not summary or not source:
-            raise ValueError('summary and source are required')
+        require(summary=summary, source=source)
         if severity not in {'critical', 'error', 'warning', 'info'}:
             raise ValueError('severity must be critical/error/warning/info')
         payload: dict[str, Any] = {
@@ -302,8 +300,7 @@ class PagerDutyToolSet:
         """
         if not self._routing_key:
             raise ValueError('events_routing_key must be set')
-        if not dedup_key:
-            raise ValueError('dedup_key is required')
+        require(dedup_key=dedup_key)
         result: dict[str, Any] = self._events_client.post(
             '/v2/enqueue',
             json={
@@ -417,13 +414,9 @@ class PagerDutyToolSet:
         this to answer "who is on call right now?" Set ``include_ids=True``
         for raw user/schedule IDs.
         """
-        params: dict[str, Any] = {}
-        if schedule_ids is not None:
-            params['schedule_ids[]'] = schedule_ids
-        if since is not None:
-            params['since'] = since
-        if until is not None:
-            params['until'] = until
+        params: dict[str, Any] = without_none(
+            {'schedule_ids[]': schedule_ids, 'since': since, 'until': until}
+        )
         payload: dict[str, Any] = self._client.get('/oncalls', params=params or None).json()
         if not include_metadata:
             return payload

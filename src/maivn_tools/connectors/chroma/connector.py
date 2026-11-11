@@ -14,6 +14,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
 
@@ -87,11 +89,10 @@ class ChromaToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not base_url:
-            raise ValueError('base_url is required')
+        require(base_url=base_url)
         self.connection = connection
-        self._tenant = tenant
-        self._database = database
+        self._tenant = segment(tenant)
+        self._database = segment(database)
         auth = (
             ApiKeyAuth(auth_token, header='Authorization', prefix='Bearer')
             if auth_token
@@ -168,7 +169,7 @@ class ChromaToolSet:
         resolved = _coerce_collection_id(collection_id)
         if not resolved:
             raise ValueError('collection_id is required')
-        return self._client.get(f'{self._base()}/collections/{resolved}').json()
+        return self._client.get(f'{self._base()}/collections/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_collection(
@@ -186,13 +187,12 @@ class ChromaToolSet:
         Returns the new collection resource (with server-assigned
         ``id``).
         """
-        if not name:
-            raise ValueError('name is required')
-        body: dict[str, Any] = {'name': name, 'get_or_create': get_or_create}
-        if metadata is not None:
-            body['metadata'] = metadata
-        if configuration is not None:
-            body['configuration'] = configuration
+        require(name=name)
+        body: dict[str, Any] = {
+            'name': name,
+            'get_or_create': get_or_create,
+            **without_none({'metadata': metadata, 'configuration': configuration}),
+        }
         return self._client.post(f'{self._base()}/collections', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -208,7 +208,7 @@ class ChromaToolSet:
         resolved = _coerce_collection_id(collection_id)
         if not resolved:
             raise ValueError('collection_id is required')
-        response = self._client.delete(f'{self._base()}/collections/{resolved}')
+        response = self._client.delete(f'{self._base()}/collections/{segment(resolved)}')
         return {'collection_id': resolved, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -229,19 +229,17 @@ class ChromaToolSet:
         the v2 REST API does not generate embeddings server-side, so
         callers must embed client-side and pass one vector per ``id``.
         """
-        if not collection_id or not ids:
-            raise ValueError('collection_id and ids are required')
-        if not embeddings:
-            raise ValueError('embeddings is required')
+        require(collection_id=collection_id, ids=ids)
+        require(embeddings=embeddings)
         if len(embeddings) != len(ids):
             raise ValueError('embeddings must have the same length as ids')
-        body: dict[str, Any] = {'ids': ids, 'embeddings': embeddings}
-        if metadatas is not None:
-            body['metadatas'] = metadatas
-        if documents is not None:
-            body['documents'] = documents
+        body: dict[str, Any] = {
+            'ids': ids,
+            'embeddings': embeddings,
+            **without_none({'metadatas': metadatas, 'documents': documents}),
+        }
         return self._client.post(
-            f'{self._base()}/collections/{collection_id}/add', json=body
+            f'{self._base()}/collections/{segment(collection_id)}/add', json=body
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -261,19 +259,17 @@ class ChromaToolSet:
         server-side, so callers must embed client-side and pass one
         vector per ``id``.
         """
-        if not collection_id or not ids:
-            raise ValueError('collection_id and ids are required')
-        if not embeddings:
-            raise ValueError('embeddings is required')
+        require(collection_id=collection_id, ids=ids)
+        require(embeddings=embeddings)
         if len(embeddings) != len(ids):
             raise ValueError('embeddings must have the same length as ids')
-        body: dict[str, Any] = {'ids': ids, 'embeddings': embeddings}
-        if metadatas is not None:
-            body['metadatas'] = metadatas
-        if documents is not None:
-            body['documents'] = documents
+        body: dict[str, Any] = {
+            'ids': ids,
+            'embeddings': embeddings,
+            **without_none({'metadatas': metadatas, 'documents': documents}),
+        }
         return self._client.post(
-            f'{self._base()}/collections/{collection_id}/upsert', json=body
+            f'{self._base()}/collections/{segment(collection_id)}/upsert', json=body
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -300,20 +296,15 @@ class ChromaToolSet:
         ``result[field][query_index][result_index]``. The per-result
         ``ids`` are document identifiers the agent needs to keep.
         """
-        if not collection_id:
-            raise ValueError('collection_id is required')
-        if not query_embeddings:
-            raise ValueError('query_embeddings is required')
+        require(collection_id=collection_id)
+        require(query_embeddings=query_embeddings)
         body: dict[str, Any] = {'n_results': n_results}
         body['query_embeddings'] = query_embeddings
-        if where is not None:
-            body['where'] = where
-        if where_document is not None:
-            body['where_document'] = where_document
-        if include is not None:
-            body['include'] = include
+        body.update(
+            without_none({'where': where, 'where_document': where_document, 'include': include})
+        )
         return self._client.post(
-            f'{self._base()}/collections/{collection_id}/query', json=body
+            f'{self._base()}/collections/{segment(collection_id)}/query', json=body
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -332,21 +323,12 @@ class ChromaToolSet:
         Returns ``{"ids": [...], "metadatas": [...], "documents":
         [...]}``. Use this to hydrate documents after :meth:`query`.
         """
-        if not collection_id:
-            raise ValueError('collection_id is required')
-        body: dict[str, Any] = {}
-        if ids is not None:
-            body['ids'] = ids
-        if where is not None:
-            body['where'] = where
-        if limit is not None:
-            body['limit'] = limit
-        if offset is not None:
-            body['offset'] = offset
-        if include is not None:
-            body['include'] = include
+        require(collection_id=collection_id)
+        body: dict[str, Any] = without_none(
+            {'ids': ids, 'where': where, 'limit': limit, 'offset': offset, 'include': include}
+        )
         return self._client.post(
-            f'{self._base()}/collections/{collection_id}/get', json=body
+            f'{self._base()}/collections/{segment(collection_id)}/get', json=body
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -362,17 +344,12 @@ class ChromaToolSet:
         Destructive and not reversible. Provide either ``ids`` or
         ``where``. Confirm with the user before bulk deletion.
         """
-        if not collection_id:
-            raise ValueError('collection_id is required')
+        require(collection_id=collection_id)
         if not ids and not where:
             raise ValueError('Provide ids or where')
-        body: dict[str, Any] = {}
-        if ids is not None:
-            body['ids'] = ids
-        if where is not None:
-            body['where'] = where
+        body: dict[str, Any] = without_none({'ids': ids, 'where': where})
         return self._client.post(
-            f'{self._base()}/collections/{collection_id}/delete', json=body
+            f'{self._base()}/collections/{segment(collection_id)}/delete', json=body
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -381,6 +358,5 @@ class ChromaToolSet:
 
         ``collection_id`` is the collection UUID.
         """
-        if not collection_id:
-            raise ValueError('collection_id is required')
-        return self._client.get(f'{self._base()}/collections/{collection_id}/count').json()
+        require(collection_id=collection_id)
+        return self._client.get(f'{self._base()}/collections/{segment(collection_id)}/count').json()

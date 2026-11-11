@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import text_id_from
+from ...runtime._paths import segment
 from ..microsoft_graph._shared import TokenSource, make_graph_client
 from .output_schemas import (
     LIST_CHANNEL_MESSAGES_OUTPUT,
@@ -125,7 +127,7 @@ class MicrosoftTeamsToolSet:
         :meth:`list_joined_teams`.
         """
         resolved = self._resolve_team(team_id)
-        return self._client.get(f'/teams/{resolved}').json()
+        return self._client.get(f'/teams/{segment(resolved)}').json()
 
     # MARK: - Channels
 
@@ -146,7 +148,9 @@ class MicrosoftTeamsToolSet:
         ``include_ids=True`` when a follow-up tool needs ``channel_id``.
         """
         resolved_team = self._resolve_team(team_id)
-        payload: dict[str, Any] = self._client.get(f'/teams/{resolved_team}/channels').json()
+        payload: dict[str, Any] = self._client.get(
+            f'/teams/{segment(resolved_team)}/channels'
+        ).json()
         if not include_metadata:
             return payload
 
@@ -182,7 +186,9 @@ class MicrosoftTeamsToolSet:
         """
         resolved_team = self._resolve_team(team_id)
         resolved_channel = self._resolve_channel(resolved_team, channel_id)
-        return self._client.get(f'/teams/{resolved_team}/channels/{resolved_channel}').json()
+        return self._client.get(
+            f'/teams/{segment(resolved_team)}/channels/{segment(resolved_channel)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_channel(
@@ -209,7 +215,9 @@ class MicrosoftTeamsToolSet:
         }
         if description is not None:
             payload['description'] = description
-        result: Any = self._client.post(f'/teams/{resolved_team}/channels', json=payload).json()
+        result: Any = self._client.post(
+            f'/teams/{segment(resolved_team)}/channels', json=payload
+        ).json()
         if isinstance(result, dict):
             result_dict = cast(dict[str, Any], result)
             channel_id = result_dict.get('id')
@@ -226,7 +234,7 @@ class MicrosoftTeamsToolSet:
         """
         resolved_team = self._resolve_team(team_id)
         resolved_channel = self._resolve_channel(resolved_team, channel_id)
-        self._client.delete(f'/teams/{resolved_team}/channels/{resolved_channel}')
+        self._client.delete(f'/teams/{segment(resolved_team)}/channels/{segment(resolved_channel)}')
         return {'id': resolved_channel, 'deleted': True}
 
     # MARK: - Channel messages
@@ -255,7 +263,7 @@ class MicrosoftTeamsToolSet:
         resolved_channel = self._resolve_channel(resolved_team, channel_id)
         params: dict[str, Any] | None = {'$top': top} if top else None
         payload: dict[str, Any] = self._client.get(
-            f'/teams/{resolved_team}/channels/{resolved_channel}/messages',
+            f'/teams/{segment(resolved_team)}/channels/{segment(resolved_channel)}/messages',
             params=params,
         ).json()
         if not include_metadata:
@@ -301,7 +309,7 @@ class MicrosoftTeamsToolSet:
         if subject is not None:
             body['subject'] = subject
         return self._client.post(
-            f'/teams/{resolved_team}/channels/{resolved_channel}/messages',
+            f'/teams/{segment(resolved_team)}/channels/{segment(resolved_channel)}/messages',
             json=body,
         ).json()
 
@@ -317,8 +325,8 @@ class MicrosoftTeamsToolSet:
         resolved_channel = self._resolve_channel(resolved_team, channel_id)
         resolved_message = self._resolve_message_id(message_id)
         return self._client.get(
-            f'/teams/{resolved_team}/channels/{resolved_channel}'
-            f'/messages/{resolved_message}/replies',
+            f'/teams/{segment(resolved_team)}/channels/{segment(resolved_channel)}'
+            f'/messages/{segment(resolved_message)}/replies',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -343,8 +351,8 @@ class MicrosoftTeamsToolSet:
             raise ValueError('content must be non-empty')
         body = {'body': {'contentType': content_type, 'content': content}}
         return self._client.post(
-            f'/teams/{resolved_team}/channels/{resolved_channel}'
-            f'/messages/{resolved_message}/replies',
+            f'/teams/{segment(resolved_team)}/channels/{segment(resolved_channel)}'
+            f'/messages/{segment(resolved_message)}/replies',
             json=body,
         ).json()
 
@@ -354,7 +362,7 @@ class MicrosoftTeamsToolSet:
     def list_members(self, team_id: Any) -> dict[str, Any]:
         """List members of a team."""
         resolved_team = self._resolve_team(team_id)
-        return self._client.get(f'/teams/{resolved_team}/members').json()
+        return self._client.get(f'/teams/{segment(resolved_team)}/members').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def add_member(
@@ -376,7 +384,7 @@ class MicrosoftTeamsToolSet:
             'user@odata.bind': f'https://graph.microsoft.com/v1.0/users/{user_id}',
             'roles': roles or [],
         }
-        return self._client.post(f'/teams/{resolved_team}/members', json=payload).json()
+        return self._client.post(f'/teams/{segment(resolved_team)}/members', json=payload).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def remove_member(self, team_id: Any, membership_id: str) -> dict[str, Any]:
@@ -387,7 +395,7 @@ class MicrosoftTeamsToolSet:
         resolved_team = self._resolve_team(team_id)
         if not membership_id:
             raise ValueError('membership_id must be non-empty')
-        self._client.delete(f'/teams/{resolved_team}/members/{membership_id}')
+        self._client.delete(f'/teams/{segment(resolved_team)}/members/{segment(membership_id)}')
         return {'id': membership_id, 'removed': True}
 
     # MARK: - Chats
@@ -442,7 +450,7 @@ class MicrosoftTeamsToolSet:
         :meth:`list_chats`.
         """
         resolved = self._resolve_chat(chat_id)
-        return self._client.get(f'/chats/{resolved}').json()
+        return self._client.get(f'/chats/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_CHAT_MESSAGES_OUTPUT)
@@ -462,7 +470,7 @@ class MicrosoftTeamsToolSet:
         resolved = self._resolve_chat(chat_id)
         params: dict[str, Any] | None = {'$top': top} if top else None
         payload: dict[str, Any] = self._client.get(
-            f'/chats/{resolved}/messages', params=params
+            f'/chats/{segment(resolved)}/messages', params=params
         ).json()
         if not include_metadata:
             return payload
@@ -494,7 +502,7 @@ class MicrosoftTeamsToolSet:
         if not content:
             raise ValueError('content must be non-empty')
         body = {'body': {'contentType': content_type, 'content': content}}
-        return self._client.post(f'/chats/{resolved}/messages', json=body).json()
+        return self._client.post(f'/chats/{segment(resolved)}/messages', json=body).json()
 
     # MARK: - Internal
 
@@ -555,33 +563,23 @@ class MicrosoftTeamsToolSet:
 
     @staticmethod
     def _resolve_chat(chat: Any) -> str:
-        if isinstance(chat, dict):
-            chat_dict = cast(dict[str, Any], chat)
-            for key in ('chat_id', 'id'):
-                value = chat_dict.get(key)
-                if isinstance(value, str) and value:
-                    return value
-            raise ValueError('chat dict must contain chat_id or id')
-        if isinstance(chat, str):
-            if not chat:
-                raise ValueError('chat_id must be a non-empty string')
-            return chat
-        raise ValueError('chat_id must be a string or dict')
+        return text_id_from(
+            chat,
+            ('chat_id', 'id'),
+            'chat_id must be a string or dict',
+            empty='chat_id must be a non-empty string',
+            missing='chat dict must contain chat_id or id',
+        )
 
     @staticmethod
     def _resolve_message_id(message: Any) -> str:
-        if isinstance(message, dict):
-            message_dict = cast(dict[str, Any], message)
-            for key in ('message_id', 'id'):
-                value = message_dict.get(key)
-                if isinstance(value, str) and value:
-                    return value
-            raise ValueError('message dict must contain message_id or id')
-        if isinstance(message, str):
-            if not message:
-                raise ValueError('message_id must be a non-empty string')
-            return message
-        raise ValueError('message_id must be a string or dict')
+        return text_id_from(
+            message,
+            ('message_id', 'id'),
+            'message_id must be a string or dict',
+            empty='message_id must be a non-empty string',
+            missing='message dict must contain message_id or id',
+        )
 
     @staticmethod
     def _message_summary(

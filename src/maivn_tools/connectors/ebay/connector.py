@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_ORDERS_OUTPUT, SEARCH_ITEMS_OUTPUT
+from ...runtime._payloads import as_dict, require, without_none
 
 # MARK: - Constants
 
@@ -57,8 +59,7 @@ class EbayToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -79,18 +80,13 @@ class EbayToolSet:
     # MARK: - Summary helpers
 
     @staticmethod
-    def _as_dict(value: object) -> dict[str, Any]:
-        """Return ``value`` as a ``dict`` when it is one, else an empty dict."""
-        return cast('dict[str, Any]', value) if isinstance(value, dict) else {}
-
-    @staticmethod
     def _item_summary(
         item: dict[str, Any],
         *,
         index: int,
         include_ids: bool,
     ) -> dict[str, Any]:
-        price = EbayToolSet._as_dict(item.get('price'))
+        price = as_dict(item.get('price'))
         summary: dict[str, Any] = {
             'item_ref': f'item_{index}',
             'title': item.get('title', ''),
@@ -112,9 +108,9 @@ class EbayToolSet:
         index: int,
         include_ids: bool,
     ) -> dict[str, Any]:
-        buyer = EbayToolSet._as_dict(order.get('buyer'))
-        pricing = EbayToolSet._as_dict(order.get('pricingSummary'))
-        total = EbayToolSet._as_dict(pricing.get('total'))
+        buyer = as_dict(order.get('buyer'))
+        pricing = as_dict(order.get('pricingSummary'))
+        total = as_dict(pricing.get('total'))
         summary: dict[str, Any] = {
             'order_ref': f'order_{index}',
             'creation_date': order.get('creationDate', ''),
@@ -157,10 +153,7 @@ class EbayToolSet:
             params['q'] = q
         if category_ids is not None:
             params['category_ids'] = ','.join(category_ids)
-        if filter is not None:
-            params['filter'] = filter
-        if sort is not None:
-            params['sort'] = sort
+        params.update(without_none({'filter': filter, 'sort': sort}))
         payload: dict[str, Any] = self._client.get(
             '/buy/browse/v1/item_summary/search',
             params=params,
@@ -188,7 +181,7 @@ class EbayToolSet:
         """
         if not item_id:
             raise ValueError('item_id must be a non-empty string')
-        return self._client.get(f'/buy/browse/v1/item/{item_id}').json()
+        return self._client.get(f'/buy/browse/v1/item/{segment(item_id)}').json()
 
     # MARK: - Inventory
 
@@ -214,7 +207,7 @@ class EbayToolSet:
         if not sku:
             raise ValueError('sku must be a non-empty string')
         response = self._client.put(
-            f'/sell/inventory/v1/inventory_item/{sku}',
+            f'/sell/inventory/v1/inventory_item/{segment(sku)}',
             json=payload,
         )
         return {'sku': sku, 'status': response.status}
@@ -239,7 +232,7 @@ class EbayToolSet:
         if not offer_id:
             raise ValueError('offer_id must be a non-empty string')
         return self._client.post(
-            f'/sell/inventory/v1/offer/{offer_id}/publish',
+            f'/sell/inventory/v1/offer/{segment(offer_id)}/publish',
             json={},
         ).json()
 
@@ -294,7 +287,7 @@ class EbayToolSet:
         """
         if not order_id:
             raise ValueError('order_id must be a non-empty string')
-        return self._client.get(f'/sell/fulfillment/v1/order/{order_id}').json()
+        return self._client.get(f'/sell/fulfillment/v1/order/{segment(order_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def issue_refund(
@@ -327,14 +320,17 @@ class EbayToolSet:
             raise ValueError(
                 'a refund amount is required: pass order_level_refund_amount or refund_items'
             )
-        body: dict[str, Any] = {'reasonForRefund': reason_for_refund}
-        if order_level_refund_amount is not None:
-            body['orderLevelRefundAmount'] = order_level_refund_amount
-        if refund_items is not None:
-            body['refundItems'] = refund_items
-        if comment is not None:
-            body['comment'] = comment
+        body: dict[str, Any] = {
+            'reasonForRefund': reason_for_refund,
+            **without_none(
+                {
+                    'orderLevelRefundAmount': order_level_refund_amount,
+                    'refundItems': refund_items,
+                    'comment': comment,
+                }
+            ),
+        }
         return self._client.post(
-            f'/sell/fulfillment/v1/order/{order_id}/issue_refund',
+            f'/sell/fulfillment/v1/order/{segment(order_id)}/issue_refund',
             json=body,
         ).json()

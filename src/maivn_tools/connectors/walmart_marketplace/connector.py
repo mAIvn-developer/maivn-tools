@@ -18,33 +18,12 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import coerce_sku
+from ...runtime._paths import segment
 from .output_schemas import LIST_ITEMS_OUTPUT, LIST_ORDERS_OUTPUT
+from ...runtime._payloads import as_dict, as_list, require, without_none
 
 # MARK: Helpers
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    """Return ``value`` as a typed dict if it is a mapping, else an empty dict."""
-    return cast('dict[str, Any]', value) if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    """Return ``value`` as a typed list if it is a sequence, else an empty list."""
-    return cast('list[Any]', value) if isinstance(value, list) else []
-
-
-def _coerce_sku(candidate: Any) -> str:
-    """Accept a dict from list/get or a raw SKU and return the SKU."""
-    if isinstance(candidate, dict):
-        candidate_dict = cast('dict[str, Any]', candidate)
-        for key in ('sku', 'product_sku'):
-            value: Any = candidate_dict.get(key)
-            if isinstance(value, str) and value:
-                return value
-    if isinstance(candidate, str) and candidate:
-        return candidate
-    type_name: str = type(cast(object, candidate)).__name__
-    raise ValueError(f'sku is required (got: {type_name})')
 
 
 # MARK: ToolSet
@@ -76,19 +55,17 @@ class WalmartMarketplaceToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         headers: dict[str, str] = {
             'Accept': 'application/json',
             'WM_SEC.ACCESS_TOKEN': access_token,
             'WM_QOS.CORRELATION_ID': '00000000-0000-0000-0000-000000000000',
             'WM_SVC.NAME': 'Walmart Marketplace',
+            **without_none(
+                {'WM_CONSUMER.ID': consumer_id, 'WM_CONSUMER.CHANNEL.TYPE': channel_type}
+            ),
         }
-        if consumer_id is not None:
-            headers['WM_CONSUMER.ID'] = consumer_id
-        if channel_type is not None:
-            headers['WM_CONSUMER.CHANNEL.TYPE'] = channel_type
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
             auth=NoAuth(),
@@ -127,8 +104,8 @@ class WalmartMarketplaceToolSet:
         index: int,
         include_ids: bool,
     ) -> dict[str, Any]:
-        shipping_info: dict[str, Any] = _as_dict(order.get('shippingInfo'))
-        postal_addr: dict[str, Any] = _as_dict(shipping_info.get('postalAddress'))
+        shipping_info: dict[str, Any] = as_dict(order.get('shippingInfo'))
+        postal_addr: dict[str, Any] = as_dict(shipping_info.get('postalAddress'))
         summary: dict[str, Any] = {
             'order_ref': f'order_{index}',
             'purchase_order_id': order.get('purchaseOrderId', ''),
@@ -169,8 +146,8 @@ class WalmartMarketplaceToolSet:
         ).json()
         if include_raw:
             return payload
-        block: dict[str, Any] = _as_dict(payload.get('ItemResponses'))
-        item_list: list[Any] = _as_list(block.get('ItemResponse'))
+        block: dict[str, Any] = as_dict(payload.get('ItemResponses'))
+        item_list: list[Any] = as_list(block.get('ItemResponse'))
         summaries: list[dict[str, Any]] = [
             self._item_summary(cast('dict[str, Any]', it), index=i, include_ids=include_ids)
             for i, it in enumerate(item_list, start=1)
@@ -191,7 +168,7 @@ class WalmartMarketplaceToolSet:
         """
         if not sku:
             raise ValueError('sku must be a non-empty string')
-        return self._client.get(f'/v3/items/{sku}').json()
+        return self._client.get(f'/v3/items/{segment(sku)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def retire_item(self, sku: Any) -> dict[str, Any]:
@@ -200,8 +177,8 @@ class WalmartMarketplaceToolSet:
         Tolerant inputs: ``sku`` may be a raw string or a dict returned
         by ``list_items`` / ``get_item``.
         """
-        resolved_sku = _coerce_sku(sku)
-        return self._client.delete(f'/v3/items/{resolved_sku}').json()
+        resolved_sku = coerce_sku(sku)
+        return self._client.delete(f'/v3/items/{segment(resolved_sku)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_ORDERS_OUTPUT)
@@ -222,28 +199,24 @@ class WalmartMarketplaceToolSet:
         customer_order_id (both user-facing), order_date, customer name.
         Dates are ISO ``YYYY-MM-DD``.
         """
-        if not created_start_date:
-            raise ValueError('created_start_date is required')
+        require(created_start_date=created_start_date)
         params: dict[str, Any] = {
             'createdStartDate': created_start_date,
             'limit': limit,
+            **without_none({'createdEndDate': created_end_date, 'status': status}),
         }
-        if created_end_date is not None:
-            params['createdEndDate'] = created_end_date
-        if status is not None:
-            params['status'] = status
         payload: dict[str, Any] = self._client.get('/v3/orders', params=params).json()
         if include_raw:
             return payload
-        list_block: dict[str, Any] = _as_dict(payload.get('list'))
-        elements: dict[str, Any] = _as_dict(list_block.get('elements'))
-        order_list: list[Any] = _as_list(elements.get('order'))
+        list_block: dict[str, Any] = as_dict(payload.get('list'))
+        elements: dict[str, Any] = as_dict(list_block.get('elements'))
+        order_list: list[Any] = as_list(elements.get('order'))
         summaries: list[dict[str, Any]] = [
             self._order_summary(cast('dict[str, Any]', o), index=i, include_ids=include_ids)
             for i, o in enumerate(order_list, start=1)
             if isinstance(o, dict)
         ]
-        meta: dict[str, Any] = _as_dict(list_block.get('meta'))
+        meta: dict[str, Any] = as_dict(list_block.get('meta'))
         return {
             'orders': summaries,
             'count': len(summaries),
@@ -258,7 +231,7 @@ class WalmartMarketplaceToolSet:
         """
         if not purchase_order_id:
             raise ValueError('purchase_order_id must be a non-empty string')
-        return self._client.get(f'/v3/orders/{purchase_order_id}').json()
+        return self._client.get(f'/v3/orders/{segment(purchase_order_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def acknowledge_order(self, purchase_order_id: str) -> dict[str, Any]:
@@ -269,7 +242,7 @@ class WalmartMarketplaceToolSet:
         if not purchase_order_id:
             raise ValueError('purchase_order_id must be a non-empty string')
         return self._client.post(
-            f'/v3/orders/{purchase_order_id}/acknowledge',
+            f'/v3/orders/{segment(purchase_order_id)}/acknowledge',
             json={},
         ).json()
 

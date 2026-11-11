@@ -32,9 +32,14 @@ from ..artifacts.images import ImageReference, admit_image, image_bytes, validat
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ..artifacts import ManifestWorkspace
-from ..documents.dependencies import CompositionDependencyError, requires_composition
+from ..documents.dependencies import (
+    CompositionDependencyError,
+    require_placement_compositions,
+    requires_composition,
+)
 from .models import (
     PDFBlock,
+    PDFBlockPlacement,
     PDFBlockPosition,
     PDFCompositionContent,
     PDFContentBlock,
@@ -54,6 +59,7 @@ if TYPE_CHECKING:
 _CONTENT = TypeAdapter(PDFCompositionContent)
 _BLOCK: TypeAdapter[PDFBlock] = TypeAdapter(PDFBlock)
 _POSITION = TypeAdapter(PDFBlockPosition)
+_PLACEMENTS = TypeAdapter(list[PDFBlockPlacement])
 _ONE_SHOT = TypeAdapter(PDFOneShotDocument)
 _HANDLE_SCHEMA = TypeAdapter(PDFDocumentHandle).json_schema()
 _REFERENCE_SCHEMA = TypeAdapter(PDFCompositionReference).json_schema()
@@ -281,6 +287,7 @@ class PDFToolSet:
         document order together in one model turn. This SDK toolset runs writes
         one at a time in arrival order; separate turns per block are unnecessary.
         Wait for any preceding call whose returned value is still needed.
+        To place several known blocks, prefer one put_blocks call.
         """
         if not block_id.strip():
             raise ValueError('block_id must be a non-empty string')
@@ -288,33 +295,70 @@ class PDFToolSet:
         validated_position = _POSITION.validate_python(position)
         with self._workspace.lock:
             manifest = self._workspace.load(doc)
-            self._validate_block(manifest, validated_block)
-            blocks = cast('list[dict[str, object]]', manifest['blocks'])
-            existing = next(
-                (index for index, entry in enumerate(blocks) if entry['block_id'] == block_id),
-                None,
-            )
-            created = existing is None
-            if existing is not None:
-                if blocks[existing]['position'] == validated_position:
-                    blocks[existing] = {
-                        'block_id': block_id,
-                        'block': validated_block,
-                        'position': validated_position,
-                    }
-                    self._workspace.write(doc['document_id'], manifest)
-                    return {'document': doc, 'block_id': block_id, 'created': False}
-                blocks.pop(existing)
-            blocks.insert(
-                self._insertion_index(blocks, validated_position),
-                {
-                    'block_id': block_id,
-                    'block': validated_block,
-                    'position': validated_position,
-                },
-            )
+            created = self._place_block(manifest, block_id, validated_block, validated_position)
             self._workspace.write(doc['document_id'], manifest)
         return {'document': doc, 'block_id': block_id, 'created': created}
+
+    @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
+    def put_blocks(
+        self,
+        doc: PDFDocumentHandle,
+        placements: list[PDFBlockPlacement],
+    ) -> dict[str, object]:
+        """Place or update several composed blocks in one call, in list order.
+
+        Each placement places one block with exactly the put_block rules, applied
+        in list order, so a later placement may anchor on an earlier block_id.
+        Use this once composition references are available to place the whole
+        outline, or every known block, in document order with a single call.
+        The batch is all or nothing: if any placement is invalid, none is placed.
+        """
+        require_placement_compositions(
+            self,
+            doc,
+            placements,
+            allow_missing_for=('page_break', 'spacer'),
+            upstream_tool='PDF_compose_artifact',
+        )
+        validated = _PLACEMENTS.validate_python(placements)
+        if any(not placement['block_id'].strip() for placement in validated):
+            raise ValueError('block_id must be a non-empty string')
+        with self._workspace.lock:
+            manifest = self._workspace.load(doc)
+            placed = [
+                {
+                    'block_id': placement['block_id'],
+                    'created': self._place_block(
+                        manifest, placement['block_id'], placement['block'], placement['position']
+                    ),
+                }
+                for placement in validated
+            ]
+            self._workspace.write(doc['document_id'], manifest)
+        return {'document': doc, 'blocks': placed}
+
+    def _place_block(
+        self,
+        manifest: dict[str, object],
+        block_id: str,
+        block: PDFBlock,
+        position: PDFBlockPosition,
+    ) -> bool:
+        """Apply one validated placement to ``manifest``; return whether it was created."""
+        self._validate_block(manifest, block)
+        blocks = cast('list[dict[str, object]]', manifest['blocks'])
+        existing = next(
+            (index for index, entry in enumerate(blocks) if entry['block_id'] == block_id),
+            None,
+        )
+        entry: dict[str, object] = {'block_id': block_id, 'block': block, 'position': position}
+        if existing is not None:
+            if blocks[existing]['position'] == position:
+                blocks[existing] = entry
+                return False
+            blocks.pop(existing)
+        blocks.insert(self._insertion_index(blocks, position), entry)
+        return existing is None
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def remove_block(self, doc: PDFDocumentHandle, block_id: str) -> dict[str, object]:

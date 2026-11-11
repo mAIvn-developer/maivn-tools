@@ -1051,8 +1051,8 @@ def test_binance() -> None:
     )
     connector.order_book(symbol='BTCUSDT', limit=10)
     connector.recent_trades(symbol='BTCUSDT', limit=10)
-    connector.account(timestamp=123, signature='sig')
-    connector.list_open_orders(timestamp=123, signature='sig', symbol='BTCUSDT')
+    connector.account()
+    connector.list_open_orders(symbol='BTCUSDT')
     connector.new_order(
         symbol='BTCUSDT',
         side='BUY',
@@ -1061,8 +1061,6 @@ def test_binance() -> None:
         quote_order_qty=None,
         price='50000',
         time_in_force='GTC',
-        timestamp=1,
-        signature='sig',
         test=True,
     )
     connector.new_order(
@@ -1070,14 +1068,10 @@ def test_binance() -> None:
         side='SELL',
         type='MARKET',
         quantity='0.001',
-        timestamp=1,
-        signature='sig',
     )
     connector.cancel_order(
         symbol='BTCUSDT',
         order_id=1,
-        timestamp=1,
-        signature='sig',
     )
     assert transport.requests[0].headers['X-MBX-APIKEY'] == 'apikey'
     with pytest.raises(ValueError):
@@ -1094,8 +1088,6 @@ def test_binance() -> None:
             side='BUY',
             type='MARKET',
             quantity='1',
-            timestamp=1,
-            signature='sig',
         )
     with pytest.raises(ValueError):
         connector.new_order(
@@ -1103,16 +1095,12 @@ def test_binance() -> None:
             side='bogus',
             type='MARKET',
             quantity='1',
-            timestamp=1,
-            signature='sig',
         )
     with pytest.raises(ValueError):
-        connector.cancel_order(symbol='', timestamp=1, signature='sig')
+        connector.cancel_order(symbol='')
     with pytest.raises(ValueError):
         connector.cancel_order(
             symbol='X',
-            timestamp=1,
-            signature='sig',
         )
 
 
@@ -1144,7 +1132,7 @@ def test_binance_list_open_orders_returns_summaries() -> None:
             ]
         )
     )
-    result = connector.list_open_orders(timestamp=1, signature='sig')
+    result = connector.list_open_orders()
     assert result['orders'][0]['order_ref'] == 'order_1'
     assert result['orders'][0]['symbol'] == 'BTCUSDT'
     assert 'order_id' not in result['orders'][0]
@@ -1155,7 +1143,7 @@ def test_binance_list_open_orders_include_ids_exposes_order_id() -> None:
     transport.enqueue(
         json_response([{'symbol': 'BTCUSDT', 'orderId': 999, 'clientOrderId': 'c-1'}])
     )
-    result = connector.list_open_orders(timestamp=1, signature='sig', include_ids=True)
+    result = connector.list_open_orders(include_ids=True)
     assert result['orders'][0]['order_id'] == 999
     assert result['orders'][0]['client_order_id'] == 'c-1'
 
@@ -1165,8 +1153,6 @@ def test_binance_cancel_order_accepts_dict_with_numeric_id() -> None:
     transport.enqueue(json_response({}))
     connector.cancel_order(
         symbol='BTCUSDT',
-        timestamp=1,
-        signature='sig',
         order={'order_id': 42},
     )
     assert transport.requests[0].params['orderId'] == 42
@@ -1177,8 +1163,6 @@ def test_binance_cancel_order_accepts_dict_with_client_id_fallback() -> None:
     transport.enqueue(json_response({}))
     connector.cancel_order(
         symbol='BTCUSDT',
-        timestamp=1,
-        signature='sig',
         order={'client_order_id': 'client-abc'},
     )
     assert transport.requests[0].params['origClientOrderId'] == 'client-abc'

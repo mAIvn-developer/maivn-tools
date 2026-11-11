@@ -24,6 +24,7 @@ from typing import Any
 
 from maivn import tool_output, toolify, toolset
 
+from .._sql import SELECT_WITH_EXPLAIN, check_read_only_sql, is_plain_identifier
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from .output_schemas import (
@@ -40,7 +41,8 @@ from .output_schemas import (
 )
 
 _FORBIDDEN_KEYWORDS = re.compile(
-    r'\b(insert|update|delete|drop|alter|create|replace|truncate|attach|detach|vacuum|reindex|pragma)\b',
+    r'\b(insert|update|delete|drop|alter|create|replace|truncate|attach|detach|vacuum|reindex'
+    r'|pragma|into|load_extension)\b',
     re.IGNORECASE,
 )
 
@@ -161,7 +163,7 @@ class SQLiteToolSet:
         ``notnull``, ``default``, and ``primary_key`` (bool) — those are the
         SQLite column attributes a SELECT typically needs.
         """
-        if not _is_safe_identifier(name):
+        if not is_plain_identifier(name):
             raise ValueError(f'Invalid table name: {name!r}')
         with closing(self._connect()) as conn:
             columns = [
@@ -328,7 +330,7 @@ class SQLiteToolSet:
                     'ORDER BY tbl_name, name'
                 )
             else:
-                if not _is_safe_identifier(table):
+                if not is_plain_identifier(table):
                     raise ValueError(f'Invalid table name: {table!r}')
                 cur.execute(
                     'SELECT name, tbl_name, sql FROM sqlite_master '
@@ -365,7 +367,7 @@ class SQLiteToolSet:
         the ``on_update`` / ``on_delete`` actions. Useful for following
         joins before composing a query.
         """
-        if not _is_safe_identifier(table):
+        if not is_plain_identifier(table):
             raise ValueError(f'Invalid table name: {table!r}')
         with closing(self._connect()) as conn:
             return [
@@ -443,7 +445,7 @@ class SQLiteToolSet:
         ``truncated``). For paginated reads, use :meth:`run_query` with an
         explicit ``LIMIT``/``OFFSET``.
         """
-        if not _is_safe_identifier(name):
+        if not is_plain_identifier(name):
             raise ValueError(f'Invalid table name: {name!r}')
         if limit < 1 or limit > self._row_limit:
             raise ValueError(f'limit must be between 1 and {self._row_limit}')
@@ -457,7 +459,7 @@ class SQLiteToolSet:
         Returns ``{"table": <name>, "row_count": <int>}``. Cheap on small
         tables; expensive on huge tables (SQLite has no row-count cache).
         """
-        if not _is_safe_identifier(name):
+        if not is_plain_identifier(name):
             raise ValueError(f'Invalid table name: {name!r}')
         with closing(self._connect()) as conn, closing(conn.cursor()) as cur:
             cur.execute(f'SELECT COUNT(*) AS row_count FROM {name}')
@@ -479,18 +481,10 @@ class SQLiteToolSet:
         return conn
 
 
-def _is_safe_identifier(name: str) -> bool:
-    return bool(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name))
-
-
 def _validate_read_only_sql(sql: object) -> None:
-    if not isinstance(sql, str) or not sql.strip():
-        raise ValueError('sql must be a non-empty string')
-    stripped = sql.strip().rstrip(';')
-    if ';' in stripped:
-        raise ValueError('Compound statements are not allowed')
-    first_word = stripped.split(None, 1)[0].lower()
-    if first_word not in {'select', 'with', 'explain'}:
-        raise ValueError('Only SELECT, WITH, and EXPLAIN statements are allowed in run_query')
-    if _FORBIDDEN_KEYWORDS.search(stripped):
-        raise ValueError('Query contains a forbidden mutation keyword')
+    check_read_only_sql(
+        sql,
+        forbidden=_FORBIDDEN_KEYWORDS,
+        statements=SELECT_WITH_EXPLAIN,
+        statements_message='Only SELECT, WITH, and EXPLAIN statements are allowed in run_query',
+    )

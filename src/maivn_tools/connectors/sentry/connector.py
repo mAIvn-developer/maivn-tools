@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpResponse, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -113,8 +115,7 @@ class SentryToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not auth_token:
-            raise ValueError('auth_token is required')
+        require(auth_token=auth_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -146,9 +147,8 @@ class SentryToolSet:
         Returns the array of project resources. Each project has a ``slug``
         used for project-scoped calls and a numeric ``id``.
         """
-        if not org_slug:
-            raise ValueError('org_slug is required')
-        return self._client.get(f'/organizations/{org_slug}/projects/').json()
+        require(org_slug=org_slug)
+        return self._client.get(f'/organizations/{segment(org_slug)}/projects/').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_project(
@@ -158,9 +158,8 @@ class SentryToolSet:
         project_slug: str,
     ) -> dict[str, Any]:
         """Return a single project's detail (platform, teams, options)."""
-        if not org_slug or not project_slug:
-            raise ValueError('org_slug and project_slug are required')
-        return self._client.get(f'/projects/{org_slug}/{project_slug}/').json()
+        require(org_slug=org_slug, project_slug=project_slug)
+        return self._client.get(f'/projects/{segment(org_slug)}/{segment(project_slug)}/').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_issues(
@@ -186,19 +185,17 @@ class SentryToolSet:
 
         ``query`` follows Sentry's search DSL, e.g. ``is:unresolved``.
         """
-        if not org_slug or not project_slug:
-            raise ValueError('org_slug and project_slug are required')
+        require(org_slug=org_slug, project_slug=project_slug)
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
         if include_metadata:
             limit = min(limit, _SUMMARY_MAX)
-        params: dict[str, Any] = {'limit': limit}
-        if query is not None:
-            params['query'] = query
-        if cursor is not None:
-            params['cursor'] = cursor
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'query': query, 'cursor': cursor}),
+        }
         response = self._client.get(
-            f'/projects/{org_slug}/{project_slug}/issues/',
+            f'/projects/{segment(org_slug)}/{segment(project_slug)}/issues/',
             params=params,
         )
         payload: Any = response.json()
@@ -238,10 +235,9 @@ class SentryToolSet:
         the organization slug or ID the issue belongs to (the same
         ``org_slug`` passed to ``list_issues``).
         """
-        if not org_slug:
-            raise ValueError('org_slug is required')
+        require(org_slug=org_slug)
         iid = _coerce_issue_id(issue_id)
-        return self._client.get(f'/organizations/{org_slug}/issues/{iid}/').json()
+        return self._client.get(f'/organizations/{segment(org_slug)}/issues/{segment(iid)}/').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_issue(
@@ -260,21 +256,21 @@ class SentryToolSet:
         ``list_issues(include_ids=True)``. ``org_slug`` is the organization
         slug or ID the issue belongs to. Returns the updated issue.
         """
-        if not org_slug:
-            raise ValueError('org_slug is required')
+        require(org_slug=org_slug)
         iid = _coerce_issue_id(issue_id)
-        body: dict[str, Any] = {}
-        if status is not None:
-            body['status'] = status
-        if assigned_to is not None:
-            body['assignedTo'] = assigned_to
-        if is_bookmarked is not None:
-            body['isBookmarked'] = is_bookmarked
-        if has_seen is not None:
-            body['hasSeen'] = has_seen
+        body: dict[str, Any] = without_none(
+            {
+                'status': status,
+                'assignedTo': assigned_to,
+                'isBookmarked': is_bookmarked,
+                'hasSeen': has_seen,
+            }
+        )
         if not body:
             raise ValueError('at least one field is required')
-        return self._client.put(f'/organizations/{org_slug}/issues/{iid}/', json=body).json()
+        return self._client.put(
+            f'/organizations/{segment(org_slug)}/issues/{segment(iid)}/', json=body
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_issue(self, issue_id: Any, *, org_slug: str) -> dict[str, Any]:
@@ -284,10 +280,9 @@ class SentryToolSet:
         ``issue_id`` accepts a string ID or an issue dict. ``org_slug`` is
         the organization slug or ID the issue belongs to.
         """
-        if not org_slug:
-            raise ValueError('org_slug is required')
+        require(org_slug=org_slug)
         iid = _coerce_issue_id(issue_id)
-        response = self._client.delete(f'/organizations/{org_slug}/issues/{iid}/')
+        response = self._client.delete(f'/organizations/{segment(org_slug)}/issues/{segment(iid)}/')
         return {'issue_id': iid, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -305,14 +300,13 @@ class SentryToolSet:
         ID the issue belongs to. ``full=True`` includes full event data;
         otherwise a minimal subset is returned.
         """
-        if not org_slug:
-            raise ValueError('org_slug is required')
+        require(org_slug=org_slug)
         iid = _coerce_issue_id(issue_id)
         params: dict[str, Any] = {'full': str(full).lower()}
         if cursor is not None:
             params['cursor'] = cursor
         return self._client.get(
-            f'/organizations/{org_slug}/issues/{iid}/events/', params=params
+            f'/organizations/{segment(org_slug)}/issues/{segment(iid)}/events/', params=params
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -322,9 +316,8 @@ class SentryToolSet:
         Returns the array of release resources (``version``, ``dateCreated``,
         ``projects``, etc.).
         """
-        if not org_slug:
-            raise ValueError('org_slug is required')
-        return self._client.get(f'/organizations/{org_slug}/releases/').json()
+        require(org_slug=org_slug)
+        return self._client.get(f'/organizations/{segment(org_slug)}/releases/').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_release(
@@ -342,16 +335,13 @@ class SentryToolSet:
         Returns the new release resource. ``projects`` is a list of project
         slugs the release applies to.
         """
-        if not org_slug or not version or not projects:
-            raise ValueError('org_slug, version, and projects are required')
-        body: dict[str, Any] = {'version': version, 'projects': projects}
-        if ref is not None:
-            body['ref'] = ref
-        if url is not None:
-            body['url'] = url
-        if commits is not None:
-            body['commits'] = commits
-        return self._client.post(f'/organizations/{org_slug}/releases/', json=body).json()
+        require(org_slug=org_slug, version=version, projects=projects)
+        body: dict[str, Any] = {
+            'version': version,
+            'projects': projects,
+            **without_none({'ref': ref, 'url': url, 'commits': commits}),
+        }
+        return self._client.post(f'/organizations/{segment(org_slug)}/releases/', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_alert_rules(
@@ -369,10 +359,9 @@ class SentryToolSet:
         ``actions_count``. Rule IDs are omitted by default; set
         ``include_ids=True`` if a follow-up call needs them.
         """
-        if not org_slug or not project_slug:
-            raise ValueError('org_slug and project_slug are required')
+        require(org_slug=org_slug, project_slug=project_slug)
         payload: Any = self._client.get(
-            f'/projects/{org_slug}/{project_slug}/rules/',
+            f'/projects/{segment(org_slug)}/{segment(project_slug)}/rules/',
         ).json()
         if not include_metadata:
             return payload

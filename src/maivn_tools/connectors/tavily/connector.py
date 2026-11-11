@@ -13,6 +13,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -46,8 +47,7 @@ class TavilyToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._api_key = api_key
         self._client = HttpClient(
@@ -104,15 +104,15 @@ class TavilyToolSet:
             'include_answer': include_answer,
             'include_raw_content': include_raw_content,
             'include_images': include_images,
+            **without_none(
+                {
+                    'include_domains': include_domains,
+                    'exclude_domains': exclude_domains,
+                    'days': days,
+                    'time_range': time_range,
+                }
+            ),
         }
-        if include_domains is not None:
-            body['include_domains'] = include_domains
-        if exclude_domains is not None:
-            body['exclude_domains'] = exclude_domains
-        if days is not None:
-            body['days'] = days
-        if time_range is not None:
-            body['time_range'] = time_range
         # ``.json()`` is untyped (Any) at the HTTP boundary; narrow via runtime guard.
         result: object = cast('object', self._client.post('/search', json=body).json())
         if isinstance(result, dict) and capped_max_results != max_results:

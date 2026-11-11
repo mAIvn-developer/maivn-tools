@@ -12,6 +12,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -79,8 +81,7 @@ class AssemblyAIToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -136,11 +137,8 @@ class AssemblyAIToolSet:
             'entity_detection': entity_detection,
             'summarization': summarization,
             'iab_categories': iab_categories,
+            **without_none({'language_code': language_code, 'webhook_url': webhook_url}),
         }
-        if language_code is not None:
-            body['language_code'] = language_code
-        if webhook_url is not None:
-            body['webhook_url'] = webhook_url
         return self._client.post('/v2/transcript', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -155,7 +153,7 @@ class AssemblyAIToolSet:
         resolved = _resolve_id(transcript_id, 'transcript_id', 'id')
         if not resolved:
             raise ValueError('transcript_id must be a non-empty string')
-        return self._client.get(f'/v2/transcript/{resolved}').json()
+        return self._client.get(f'/v2/transcript/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_transcripts(
@@ -216,7 +214,7 @@ class AssemblyAIToolSet:
         resolved = _resolve_id(transcript_id, 'transcript_id', 'id')
         if not resolved:
             raise ValueError('transcript_id must be a non-empty string')
-        return self._client.delete(f'/v2/transcript/{resolved}').json()
+        return self._client.delete(f'/v2/transcript/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def lemur_task(
@@ -249,7 +247,7 @@ class AssemblyAIToolSet:
         resolved_ids = [_resolve_id(tid, 'transcript_id', 'id') for tid in transcript_ids]
         context_blocks: list[str] = []
         for resolved in resolved_ids:
-            transcript: object = self._client.get(f'/v2/transcript/{resolved}').json()
+            transcript: object = self._client.get(f'/v2/transcript/{segment(resolved)}').json()
             text: Any = (
                 cast(dict[str, Any], transcript).get('text', '')
                 if isinstance(transcript, dict)
@@ -261,11 +259,8 @@ class AssemblyAIToolSet:
         body: dict[str, Any] = {
             'model': final_model,
             'messages': [{'role': 'user', 'content': user_content}],
+            **without_none({'max_tokens': max_output_size, 'temperature': temperature}),
         }
-        if max_output_size is not None:
-            body['max_tokens'] = max_output_size
-        if temperature is not None:
-            body['temperature'] = temperature
         payload: object = self._client.post(_LLM_GATEWAY_URL, json=body).json()
         payload_dict: dict[str, Any] = (
             cast(dict[str, Any], payload) if isinstance(payload, dict) else {}

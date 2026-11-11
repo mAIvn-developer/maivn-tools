@@ -12,27 +12,16 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import coerce_resource_id
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_CUSTOMERS_OUTPUT,
     LIST_ORDERS_OUTPUT,
     LIST_PRODUCTS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
-
-
-def _coerce_resource_id(candidate: Any, *, field: str) -> str | int:
-    """Accept a dict from list/get or a raw ID and return the ID."""
-    if isinstance(candidate, dict):
-        candidate_dict = cast(dict[str, Any], candidate)
-        for key in (field, 'id'):
-            value: Any = candidate_dict.get(key)
-            if isinstance(value, str | int) and value:
-                return value
-    if isinstance(candidate, str | int) and candidate:
-        return candidate
-    type_name = type(cast(object, candidate)).__name__
-    raise ValueError(f'{field} is required (got: {type_name})')
 
 
 # MARK: Connector
@@ -63,10 +52,9 @@ class BigCommerceToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not store_hash or not access_token:
-            raise ValueError('store_hash and access_token are required')
+        require(store_hash=store_hash, access_token=access_token)
         self.connection = connection
-        self._store_hash = store_hash
+        self._store_hash = segment(store_hash)
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
             auth=ApiKeyAuth(access_token, header='X-Auth-Token'),
@@ -167,11 +155,11 @@ class BigCommerceToolSet:
         """
         if limit < 1 or limit > 250:
             raise ValueError('limit must be between 1 and 250')
-        params: dict[str, Any] = {'limit': limit, 'page': page}
-        if sku is not None:
-            params['sku'] = sku
-        if keyword is not None:
-            params['keyword'] = keyword
+        params: dict[str, Any] = {
+            'limit': limit,
+            'page': page,
+            **without_none({'sku': sku, 'keyword': keyword}),
+        }
         payload: dict[str, Any] = self._client.get(
             self._v3('/catalog/products'), params=params
         ).json()
@@ -208,9 +196,9 @@ class BigCommerceToolSet:
         """
         if not fields:
             raise ValueError('fields must be non-empty')
-        resolved_id = _coerce_resource_id(product_id, field='product_id')
+        resolved_id = coerce_resource_id(product_id, field='product_id')
         return self._client.put(
-            self._v3(f'/catalog/products/{resolved_id}'),
+            self._v3(f'/catalog/products/{segment(resolved_id)}'),
             json=fields,
         ).json()
 
@@ -223,8 +211,8 @@ class BigCommerceToolSet:
         """
         if product_id in (None, '', 0):
             raise ValueError('product_id is required')
-        resolved_id = _coerce_resource_id(product_id, field='product_id')
-        self._client.delete(self._v3(f'/catalog/products/{resolved_id}'))
+        resolved_id = coerce_resource_id(product_id, field='product_id')
+        self._client.delete(self._v3(f'/catalog/products/{segment(resolved_id)}'))
         return {'id': resolved_id, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -267,7 +255,7 @@ class BigCommerceToolSet:
 
         Use after ``list_orders(include_ids=True)``.
         """
-        return self._client.get(self._v2(f'/orders/{order_id}')).json()
+        return self._client.get(self._v2(f'/orders/{segment(order_id)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_CUSTOMERS_OUTPUT)
@@ -321,5 +309,5 @@ class BigCommerceToolSet:
         Tolerant inputs: ``cart_id`` may be a raw ID string or a dict
         containing a ``cart_id``/``id`` key. Returns the raw provider payload.
         """
-        resolved_id = _coerce_resource_id(cart_id, field='cart_id')
-        return self._client.get(self._v3(f'/carts/{resolved_id}')).json()
+        resolved_id = coerce_resource_id(cart_id, field='cart_id')
+        return self._client.get(self._v3(f'/carts/{segment(resolved_id)}')).json()

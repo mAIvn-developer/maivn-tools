@@ -42,6 +42,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import checked_segment, segment
 from ._shared import TokenSource, make_bearer_auth
 from .output_schemas import GET_MESSAGE_CONTENT_OUTPUT, SEARCH_MESSAGES_OUTPUT
 
@@ -277,7 +278,7 @@ class GmailToolSet:
         if not user:
             raise ValueError('user must be a non-empty string')
         self.connection = connection
-        self._user = user
+        self._user = checked_segment(user)
         self._client = HttpClient(
             base_url=base_url,
             auth=make_bearer_auth(token),
@@ -415,7 +416,7 @@ class GmailToolSet:
             if not item_id:
                 continue
             message: dict[str, Any] = self._client.get(
-                self._user_path(f'/messages/{entry["id"]}'),
+                self._user_path(f'/messages/{segment(entry["id"])}'),
                 params={'format': 'metadata'},
             ).json()
             summaries.append(
@@ -455,7 +456,7 @@ class GmailToolSet:
         if format not in {'minimal', 'metadata', 'full', 'raw'}:
             raise ValueError('format must be one of: minimal, metadata, full, raw')
         return self._client.get(
-            self._user_path(f'/messages/{message_id}'),
+            self._user_path(f'/messages/{segment(message_id)}'),
             params={'format': format},
         ).json()
 
@@ -490,7 +491,7 @@ class GmailToolSet:
                 f'max_chars must be an integer between 1 and {_MESSAGE_CONTENT_MAX_CHARS}'
             )
         message: dict[str, Any] = self._client.get(
-            self._user_path(f'/messages/{message_id}'),
+            self._user_path(f'/messages/{segment(message_id)}'),
             params={'format': 'full'},
         ).json()
         payload_obj: object = message.get('payload')
@@ -586,7 +587,7 @@ class GmailToolSet:
         if remove_label_ids:
             payload['removeLabelIds'] = list(remove_label_ids)
         return self._client.post(
-            self._user_path(f'/messages/{message_id}/modify'),
+            self._user_path(f'/messages/{segment(message_id)}/modify'),
             json=payload,
         ).json()
 
@@ -602,7 +603,7 @@ class GmailToolSet:
         """
         if not message_id:
             raise ValueError('message_id must be a non-empty string')
-        return self._client.post(self._user_path(f'/messages/{message_id}/trash')).json()
+        return self._client.post(self._user_path(f'/messages/{segment(message_id)}/trash')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def untrash_message(
@@ -616,7 +617,7 @@ class GmailToolSet:
         """
         if not message_id:
             raise ValueError('message_id must be a non-empty string')
-        return self._client.post(self._user_path(f'/messages/{message_id}/untrash')).json()
+        return self._client.post(self._user_path(f'/messages/{segment(message_id)}/untrash')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_profile(self) -> dict[str, Any]:
@@ -676,7 +677,7 @@ class GmailToolSet:
         if format not in {'minimal', 'metadata', 'full'}:
             raise ValueError('format must be one of: minimal, metadata, full')
         return self._client.get(
-            self._user_path(f'/threads/{thread_id}'),
+            self._user_path(f'/threads/{segment(thread_id)}'),
             params={'format': format},
         ).json()
 
@@ -704,7 +705,7 @@ class GmailToolSet:
         if remove_label_ids:
             payload['removeLabelIds'] = list(remove_label_ids)
         return self._client.post(
-            self._user_path(f'/threads/{thread_id}/modify'),
+            self._user_path(f'/threads/{segment(thread_id)}/modify'),
             json=payload,
         ).json()
 
@@ -720,7 +721,7 @@ class GmailToolSet:
         """
         if not thread_id:
             raise ValueError('thread_id must be a non-empty string')
-        return self._client.post(self._user_path(f'/threads/{thread_id}/trash')).json()
+        return self._client.post(self._user_path(f'/threads/{segment(thread_id)}/trash')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def untrash_thread(
@@ -733,7 +734,7 @@ class GmailToolSet:
         """
         if not thread_id:
             raise ValueError('thread_id must be a non-empty string')
-        return self._client.post(self._user_path(f'/threads/{thread_id}/untrash')).json()
+        return self._client.post(self._user_path(f'/threads/{segment(thread_id)}/untrash')).json()
 
     # MARK: - Drafts
 
@@ -776,7 +777,7 @@ class GmailToolSet:
         if format not in {'minimal', 'metadata', 'full', 'raw'}:
             raise ValueError('format must be one of: minimal, metadata, full, raw')
         return self._client.get(
-            self._user_path(f'/drafts/{draft_id}'),
+            self._user_path(f'/drafts/{segment(draft_id)}'),
             params={'format': format},
         ).json()
 
@@ -860,7 +861,7 @@ class GmailToolSet:
         if thread_id is not None:
             payload['message']['threadId'] = thread_id
         return self._client.put(
-            self._user_path(f'/drafts/{draft_id}'),
+            self._user_path(f'/drafts/{segment(draft_id)}'),
             json=payload,
         ).json()
 
@@ -893,7 +894,7 @@ class GmailToolSet:
         """
         if not draft_id:
             raise ValueError('draft_id must be a non-empty string')
-        self._client.delete(self._user_path(f'/drafts/{draft_id}'))
+        self._client.delete(self._user_path(f'/drafts/{segment(draft_id)}'))
         return {'id': draft_id, 'deleted': True}
 
     # MARK: - Labels
@@ -910,7 +911,7 @@ class GmailToolSet:
         """
         if not label_id:
             raise ValueError('label_id must be a non-empty string')
-        return self._client.get(self._user_path(f'/labels/{label_id}')).json()
+        return self._client.get(self._user_path(f'/labels/{segment(label_id)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_label(
@@ -948,7 +949,7 @@ class GmailToolSet:
         if not patch:
             raise ValueError('patch must contain at least one field')
         return self._client.patch(
-            self._user_path(f'/labels/{label_id}'),
+            self._user_path(f'/labels/{segment(label_id)}'),
             json=patch,
         ).json()
 
@@ -964,7 +965,7 @@ class GmailToolSet:
         """
         if not label_id:
             raise ValueError('label_id must be a non-empty string')
-        self._client.delete(self._user_path(f'/labels/{label_id}'))
+        self._client.delete(self._user_path(f'/labels/{segment(label_id)}'))
         return {'id': label_id, 'deleted': True}
 
     # MARK: - Attachments and batch ops
@@ -983,7 +984,7 @@ class GmailToolSet:
         if not message_id or not attachment_id:
             raise ValueError('message_id and attachment_id must be non-empty')
         return self._client.get(
-            self._user_path(f'/messages/{message_id}/attachments/{attachment_id}')
+            self._user_path(f'/messages/{segment(message_id)}/attachments/{segment(attachment_id)}')
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -1105,7 +1106,7 @@ class GmailToolSet:
         """
         if not filter_id:
             raise ValueError('filter_id must be a non-empty string')
-        self._client.delete(self._user_path(f'/settings/filters/{filter_id}'))
+        self._client.delete(self._user_path(f'/settings/filters/{segment(filter_id)}'))
         return {'id': filter_id, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

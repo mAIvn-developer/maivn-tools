@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import html
 import re
+from xml.sax.saxutils import escape as xml_escape
 from typing import Any
 from urllib.parse import quote
 
@@ -14,7 +16,10 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._urls import require_dns_label
+from ...runtime._paths import segment
 from .._aws.sigv4 import SigV4Auth
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -27,7 +32,8 @@ _SUMMARY_MAX = 25
 def _extract_text(xml: str, tag: str) -> list[str]:
     """Extract text content for all occurrences of ``<tag>...</tag>`` (handles namespaces)."""
     pattern = re.compile(rf'<(?:\w+:)?{tag}\b[^>]*>([\s\S]*?)</(?:\w+:)?{tag}>', re.IGNORECASE)
-    return [match.group(1).strip() for match in pattern.finditer(xml)]
+    # Element text is XML-escaped (&amp;, &lt;, &quot;, numeric references).
+    return [html.unescape(match.group(1).strip()) for match in pattern.finditer(xml)]
 
 
 def _extract_buckets(xml: str) -> list[dict[str, str]]:
@@ -88,6 +94,18 @@ def _extract_objects(xml: str) -> tuple[list[dict[str, Any]], dict[str, str]]:
     return objects, paging
 
 
+def _key_path(key: str) -> str:
+    """Return an object key for the URL path: ``/`` kept, every other byte encoded.
+
+    S3 keys may hold empty segments (``a//b``), but a ``.`` or ``..`` segment
+    would be resolved away by the request path, so it is refused.
+    """
+    if any(part in {'.', '..'} for part in key.split('/')):
+        message = 'an object key cannot contain a "." or ".." segment'
+        raise ValueError(message)
+    return quote(key, safe='/')
+
+
 # MARK: ToolSet
 
 
@@ -124,12 +142,11 @@ class AmazonS3ToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_key or not secret_key:
-            raise ValueError('access_key and secret_key are required')
+        require(access_key=access_key, secret_key=secret_key)
         self.connection = connection
         self._region = region
         self._client = HttpClient(
-            base_url=f'https://s3.{region}.amazonaws.com',
+            base_url=f'https://s3.{require_dns_label(region, name="region")}.amazonaws.com',
             auth=SigV4Auth(
                 access_key=access_key,
                 secret_key=secret_key,
@@ -186,8 +203,7 @@ class AmazonS3ToolSet:
         ``us-east-1`` you must pass ``location_constraint`` matching the
         region of this connector.
         """
-        if not bucket:
-            raise ValueError('bucket is required')
+        require(bucket=bucket)
         body = b''
         headers: dict[str, str] = {}
         if location_constraint:
@@ -195,11 +211,11 @@ class AmazonS3ToolSet:
                 '<?xml version="1.0" encoding="UTF-8"?>'
                 '<CreateBucketConfiguration '
                 'xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
-                f'<LocationConstraint>{location_constraint}</LocationConstraint>'
+                f'<LocationConstraint>{xml_escape(location_constraint)}</LocationConstraint>'
                 '</CreateBucketConfiguration>'
             ).encode()
             headers['Content-Type'] = 'application/xml'
-        response = self._client.put(f'/{bucket}', data=body, headers=headers)
+        response = self._client.put(f'/{segment(bucket)}', data=body, headers=headers)
         return {'status': response.status, 'bucket': bucket}
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -209,9 +225,8 @@ class AmazonS3ToolSet:
         Destructive — the bucket must already be empty, and once
         deleted the name becomes available for any AWS account.
         """
-        if not bucket:
-            raise ValueError('bucket is required')
-        response = self._client.delete(f'/{bucket}')
+        require(bucket=bucket)
+        response = self._client.delete(f'/{segment(bucket)}')
         return {'status': response.status, 'bucket': bucket, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -235,8 +250,7 @@ class AmazonS3ToolSet:
         collapse subprefixes. Set ``include_metadata=False`` to get the
         raw XML body.
         """
-        if not bucket:
-            raise ValueError('bucket is required')
+        require(bucket=bucket)
         if max_keys < 1 or max_keys > 1000:
             raise ValueError('max_keys must be between 1 and 1000')
         if include_metadata:
@@ -244,16 +258,16 @@ class AmazonS3ToolSet:
         params: dict[str, Any] = {
             'list-type': '2',
             'max-keys': max_keys,
+            **without_none(
+                {
+                    'prefix': prefix,
+                    'delimiter': delimiter,
+                    'continuation-token': continuation_token,
+                    'start-after': start_after,
+                }
+            ),
         }
-        if prefix is not None:
-            params['prefix'] = prefix
-        if delimiter is not None:
-            params['delimiter'] = delimiter
-        if continuation_token is not None:
-            params['continuation-token'] = continuation_token
-        if start_after is not None:
-            params['start-after'] = start_after
-        response = self._client.get(f'/{bucket}', params=params)
+        response = self._client.get(f'/{segment(bucket)}', params=params)
         if not include_metadata:
             return {'status': response.status, 'body': response.text()}
         body = response.text()
@@ -285,14 +299,13 @@ class AmazonS3ToolSet:
         Returns ``{"status": ..., "headers": {...}}``. Useful for
         checking existence and size without downloading bytes.
         """
-        if not bucket or not key:
-            raise ValueError('bucket and key are required')
+        require(bucket=bucket, key=key)
         params: dict[str, Any] = {}
         if version_id is not None:
             params['versionId'] = version_id
         response = self._client.request(
             'HEAD',
-            f'/{bucket}/{quote(key, safe="/")}',
+            f'/{segment(bucket)}/{_key_path(key)}',
             params=params or None,
         )
         return {
@@ -315,8 +328,7 @@ class AmazonS3ToolSet:
         consider ``range_header`` to fetch a slice; large binary objects
         should be downloaded directly rather than via this tool.
         """
-        if not bucket or not key:
-            raise ValueError('bucket and key are required')
+        require(bucket=bucket, key=key)
         params: dict[str, Any] = {}
         if version_id is not None:
             params['versionId'] = version_id
@@ -324,7 +336,7 @@ class AmazonS3ToolSet:
         if range_header is not None:
             headers['Range'] = range_header
         response = self._client.get(
-            f'/{bucket}/{quote(key, safe="/")}',
+            f'/{segment(bucket)}/{_key_path(key)}',
             params=params or None,
             headers=headers or None,
         )
@@ -350,20 +362,15 @@ class AmazonS3ToolSet:
         Returns ``{"status": ..., "etag": ...}``. ``metadata`` keys are
         sent as ``x-amz-meta-<key>`` headers (custom user metadata).
         """
-        if not bucket or not key:
-            raise ValueError('bucket and key are required')
-        headers: dict[str, str] = {}
-        if content_type is not None:
-            headers['Content-Type'] = content_type
-        if cache_control is not None:
-            headers['Cache-Control'] = cache_control
-        if acl is not None:
-            headers['x-amz-acl'] = acl
+        require(bucket=bucket, key=key)
+        headers: dict[str, str] = without_none(
+            {'Content-Type': content_type, 'Cache-Control': cache_control, 'x-amz-acl': acl}
+        )
         if metadata is not None:
             for k, v in metadata.items():
                 headers[f'x-amz-meta-{k}'] = v
         response = self._client.put(
-            f'/{bucket}/{quote(key, safe="/")}',
+            f'/{segment(bucket)}/{_key_path(key)}',
             data=body,
             headers=headers or None,
         )
@@ -385,13 +392,12 @@ class AmazonS3ToolSet:
         Destructive — without versioning enabled the object cannot be
         recovered. Confirm with the user before calling.
         """
-        if not bucket or not key:
-            raise ValueError('bucket and key are required')
+        require(bucket=bucket, key=key)
         params: dict[str, Any] = {}
         if version_id is not None:
             params['versionId'] = version_id
         response = self._client.delete(
-            f'/{bucket}/{quote(key, safe="/")}',
+            f'/{segment(bucket)}/{_key_path(key)}',
             params=params or None,
         )
         return {'status': response.status, 'deleted': True}
@@ -412,14 +418,18 @@ class AmazonS3ToolSet:
         ``metadata_directive="REPLACE"``, custom metadata on the source
         is dropped and the destination starts fresh.
         """
-        if not source_bucket or not source_key or not dest_bucket or not dest_key:
-            raise ValueError('source_bucket, source_key, dest_bucket, and dest_key are required')
+        require(
+            source_bucket=source_bucket,
+            source_key=source_key,
+            dest_bucket=dest_bucket,
+            dest_key=dest_key,
+        )
         headers = {
-            'x-amz-copy-source': f'/{source_bucket}/{quote(source_key, safe="/")}',
+            'x-amz-copy-source': f'/{segment(source_bucket)}/{_key_path(source_key)}',
             'x-amz-metadata-directive': metadata_directive,
         }
         response = self._client.put(
-            f'/{dest_bucket}/{quote(dest_key, safe="/")}',
+            f'/{segment(dest_bucket)}/{_key_path(dest_key)}',
             headers=headers,
         )
         return {'status': response.status, 'body': response.text()}
@@ -431,9 +441,8 @@ class AmazonS3ToolSet:
         Returns ``{"status": ..., "body": <XML>}`` where the body
         contains ``<LocationConstraint>``.
         """
-        if not bucket:
-            raise ValueError('bucket is required')
-        response = self._client.get(f'/{bucket}', params={'location': ''})
+        require(bucket=bucket)
+        response = self._client.get(f'/{segment(bucket)}', params={'location': ''})
         return {'status': response.status, 'body': response.text()}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -442,7 +451,6 @@ class AmazonS3ToolSet:
 
         Returns ``{"status": ..., "body": <JSON-as-string>}``.
         """
-        if not bucket:
-            raise ValueError('bucket is required')
-        response = self._client.get(f'/{bucket}', params={'policy': ''})
+        require(bucket=bucket)
+        response = self._client.get(f'/{segment(bucket)}', params={'policy': ''})
         return {'status': response.status, 'body': response.text()}

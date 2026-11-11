@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require
+from ...runtime._paths import path_segments, segment
 
 
 @toolset(prefix='vault')
@@ -46,8 +48,7 @@ class VaultToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not base_url or not token:
-            raise ValueError('base_url and token are required')
+        require(base_url=base_url, token=token)
         self.connection = connection
         headers: dict[str, str] = {
             'Accept': 'application/json',
@@ -102,12 +103,13 @@ class VaultToolSet:
         material itself. Treat this as sensitive: do not echo into a
         final user-facing answer.
         """
-        if not mount or not path:
-            raise ValueError('mount and path are required')
+        require(mount=mount, path=path)
         params: dict[str, Any] = {}
         if version is not None:
             params['version'] = version
-        return self._client.get(f'/v1/{mount}/data/{path}', params=params or None).json()
+        return self._client.get(
+            f'/v1/{_kv_path(mount)}/data/{_kv_path(path)}', params=params or None
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def kv_put(
@@ -124,12 +126,11 @@ class VaultToolSet:
         protect against lost-update races. Confirm with the user before
         overwriting an existing secret.
         """
-        if not mount or not path or not data:
-            raise ValueError('mount, path, and data are required')
+        require(mount=mount, path=path, data=data)
         body: dict[str, Any] = {'data': data}
         if cas is not None:
             body['options'] = {'cas': cas}
-        return self._client.post(f'/v1/{mount}/data/{path}', json=body).json()
+        return self._client.post(f'/v1/{_kv_path(mount)}/data/{_kv_path(path)}', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def kv_patch(
@@ -144,10 +145,9 @@ class VaultToolSet:
         Returns Vault's response metadata. Unlike kv_put this preserves
         unspecified fields.
         """
-        if not mount or not path or not data:
-            raise ValueError('mount, path, and data are required')
+        require(mount=mount, path=path, data=data)
         return self._client.patch(
-            f'/v1/{mount}/data/{path}',
+            f'/v1/{_kv_path(mount)}/data/{_kv_path(path)}',
             json={'data': data},
             headers={'Content-Type': 'application/merge-patch+json'},
         ).json()
@@ -165,12 +165,13 @@ class VaultToolSet:
         Destructive — the secret stops responding to kv_get until
         undeleted. Confirm with the user. Returns Vault's response.
         """
-        if not mount or not path:
-            raise ValueError('mount and path are required')
+        require(mount=mount, path=path)
         if versions is None:
-            response = self._client.delete(f'/v1/{mount}/data/{path}')
+            response = self._client.delete(f'/v1/{_kv_path(mount)}/data/{_kv_path(path)}')
             return {'status': response.status, 'deleted': True}
-        return self._client.post(f'/v1/{mount}/delete/{path}', json={'versions': versions}).json()
+        return self._client.post(
+            f'/v1/{_kv_path(mount)}/delete/{_kv_path(path)}', json={'versions': versions}
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def kv_destroy(
@@ -185,9 +186,10 @@ class VaultToolSet:
         Destructive and unrecoverable. Confirm with the user before
         calling. Returns Vault's response.
         """
-        if not mount or not path or not versions:
-            raise ValueError('mount, path, and versions are required')
-        return self._client.post(f'/v1/{mount}/destroy/{path}', json={'versions': versions}).json()
+        require(mount=mount, path=path, versions=versions)
+        return self._client.post(
+            f'/v1/{_kv_path(mount)}/destroy/{_kv_path(path)}', json={'versions': versions}
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def kv_list(
@@ -205,10 +207,9 @@ class VaultToolSet:
         ``include_ids=True`` to also include the full ``path`` for each
         key (useful for follow-up kv_get calls).
         """
-        if not mount or not path:
-            raise ValueError('mount and path are required')
+        require(mount=mount, path=path)
         payload: object = self._client.get(
-            f'/v1/{mount}/metadata/{path}', params={'list': 'true'}
+            f'/v1/{_kv_path(mount)}/metadata/{_kv_path(path)}', params={'list': 'true'}
         ).json()
         keys: list[str] = []
         if isinstance(payload, dict):
@@ -267,12 +268,13 @@ class VaultToolSet:
         ``plaintext`` MUST be base64-encoded (Vault transit requires that).
         Returns ``{"data": {"ciphertext": "vault:v1:..."}}``.
         """
-        if not mount or not key_name or not plaintext:
-            raise ValueError('mount, key_name, and plaintext are required')
+        require(mount=mount, key_name=key_name, plaintext=plaintext)
         body: dict[str, Any] = {'plaintext': plaintext}
         if context is not None:
             body['context'] = context
-        return self._client.post(f'/v1/{mount}/encrypt/{key_name}', json=body).json()
+        return self._client.post(
+            f'/v1/{_kv_path(mount)}/encrypt/{segment(key_name)}', json=body
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def transit_decrypt(
@@ -289,9 +291,17 @@ class VaultToolSet:
         plaintext with ``base64.b64decode`` to get the original bytes.
         Treat the result as sensitive.
         """
-        if not mount or not key_name or not ciphertext:
-            raise ValueError('mount, key_name, and ciphertext are required')
+        require(mount=mount, key_name=key_name, ciphertext=ciphertext)
         body: dict[str, Any] = {'ciphertext': ciphertext}
         if context is not None:
             body['context'] = context
-        return self._client.post(f'/v1/{mount}/decrypt/{key_name}', json=body).json()
+        return self._client.post(
+            f'/v1/{_kv_path(mount)}/decrypt/{segment(key_name)}', json=body
+        ).json()
+
+
+def _kv_path(value: str) -> str:
+    """Encode a Vault mount or secret path; keep one trailing ``/`` (a folder in lists)."""
+    trailing = '/' if value.endswith('/') else ''
+    stripped = value.strip('/')
+    return (path_segments(stripped) if stripped else '') + trailing

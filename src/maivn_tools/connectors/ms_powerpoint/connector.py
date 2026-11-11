@@ -8,7 +8,7 @@ Microsoft Graph.
 # pyright: strict
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 from maivn import toolify, toolset
 
@@ -16,6 +16,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import text_id_from
+from ...runtime._paths import checked_segment, path_segments, segment
 from ..microsoft_graph._shared import TokenSource, make_graph_client
 
 # MARK: Helpers
@@ -23,18 +25,13 @@ from ..microsoft_graph._shared import TokenSource, make_graph_client
 
 def _extract_ppt_item_id(candidate: Any) -> str:
     """Pull a PowerPoint/Graph drive item id out of a raw string or dict."""
-    if isinstance(candidate, str):
-        if not candidate:
-            raise ValueError('item_id must be a non-empty string')
-        return candidate
-    if isinstance(candidate, dict):
-        mapping = cast(dict[str, Any], candidate)
-        for key in ('item_id', 'file_id', 'presentation_id', 'id'):
-            value = mapping.get(key)
-            if isinstance(value, str) and value:
-                return value
-        raise ValueError('dict candidate has no PowerPoint/Graph item id')
-    raise ValueError('item_id must be a string or an item dict')
+    return text_id_from(
+        candidate,
+        ('item_id', 'file_id', 'presentation_id', 'id'),
+        'item_id must be a string or an item dict',
+        empty='item_id must be a non-empty string',
+        missing='dict candidate has no PowerPoint/Graph item id',
+    )
 
 
 # MARK: ToolSet
@@ -77,7 +74,7 @@ class MicrosoftPowerPointToolSet:
         connection: ConnectionMetadata | None = None,
     ) -> None:
         self.connection = connection
-        self._drive_root = f'drives/{drive_id}' if drive_id else 'me/drive'
+        self._drive_root = f'drives/{checked_segment(drive_id)}' if drive_id else 'me/drive'
         self._client: HttpClient = make_graph_client(token, transport=transport)
 
     @property
@@ -91,7 +88,7 @@ class MicrosoftPowerPointToolSet:
         Accepts a raw item id or a Graph item dict.
         """
         item_id = _extract_ppt_item_id(item_id)
-        return self._client.get(f'/{self._drive_root}/items/{item_id}').json()
+        return self._client.get(f'/{self._drive_root}/items/{segment(item_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def download_content(self, item_id: Any) -> dict[str, Any]:
@@ -101,7 +98,7 @@ class MicrosoftPowerPointToolSet:
         ``{"item_id": ..., "status": ..., "body": <bytes>}``.
         """
         item_id = _extract_ppt_item_id(item_id)
-        response = self._client.get(f'/{self._drive_root}/items/{item_id}/content')
+        response = self._client.get(f'/{self._drive_root}/items/{segment(item_id)}/content')
         return {'item_id': item_id, 'status': response.status, 'body': response.body}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -129,7 +126,7 @@ class MicrosoftPowerPointToolSet:
             params['width'] = width
             params['height'] = height
         response = self._client.get(
-            f'/{self._drive_root}/items/{item_id}/content',
+            f'/{self._drive_root}/items/{segment(item_id)}/content',
             params=params,
         )
         return {
@@ -148,7 +145,7 @@ class MicrosoftPowerPointToolSet:
         """
         item_id = _extract_ppt_item_id(item_id)
         return self._client.get(
-            f'/{self._drive_root}/items/{item_id}/thumbnails',
+            f'/{self._drive_root}/items/{segment(item_id)}/thumbnails',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -168,7 +165,7 @@ class MicrosoftPowerPointToolSet:
         if not content_bytes:
             raise ValueError('content_bytes must be non-empty')
         return self._client.put(
-            f'/{self._drive_root}/items/{item_id}/content',
+            f'/{self._drive_root}/items/{segment(item_id)}/content',
             data=content_bytes,
             headers={'Content-Type': self.PPTX_MIME},
         ).json()
@@ -192,7 +189,7 @@ class MicrosoftPowerPointToolSet:
         if not content_bytes:
             raise ValueError('content_bytes must be non-empty')
         return self._client.put(
-            f'/{self._drive_root}/root:/{path}:/content',
+            f'/{self._drive_root}/root:/{path_segments(path)}:/content',
             data=content_bytes,
             headers={'Content-Type': self.PPTX_MIME},
         ).json()

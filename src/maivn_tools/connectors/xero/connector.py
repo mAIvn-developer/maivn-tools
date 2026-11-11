@@ -13,20 +13,11 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._summaries import format_amount
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
-
-
-def _format_amount(amount: Any, currency: Any) -> str:
-    """Format a Xero numeric amount as ``"12.34 USD"``."""
-    if amount is None:
-        return ''
-    try:
-        amount_float = float(amount)
-    except (TypeError, ValueError):
-        return ''
-    code = str(currency or '').upper()
-    return f'{amount_float:.2f} {code}'.strip()
 
 
 # MARK: ToolSet
@@ -62,8 +53,7 @@ class XeroToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token or not tenant_id:
-            raise ValueError('access_token and tenant_id are required')
+        require(access_token=access_token, tenant_id=tenant_id)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -107,11 +97,7 @@ class XeroToolSet:
         """
         if page < 1:
             raise ValueError('page must be >= 1')
-        params: dict[str, Any] = {'page': page}
-        if where is not None:
-            params['where'] = where
-        if order is not None:
-            params['order'] = order
+        params: dict[str, Any] = {'page': page, **without_none({'where': where, 'order': order})}
         payload = cast(
             'dict[str, Any]',
             self._client.get(
@@ -149,7 +135,7 @@ class XeroToolSet:
             raise ValueError('contact_id must be a non-empty string')
         return cast(
             'dict[str, Any]',
-            self._client.get(f'/api.xro/2.0/Contacts/{contact_id}').json(),
+            self._client.get(f'/api.xro/2.0/Contacts/{segment(contact_id)}').json(),
         )
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -187,11 +173,10 @@ class XeroToolSet:
         """
         if page < 1:
             raise ValueError('page must be >= 1')
-        params: dict[str, Any] = {'page': page}
-        if status is not None:
-            params['Statuses'] = status
-        if where is not None:
-            params['where'] = where
+        params: dict[str, Any] = {
+            'page': page,
+            **without_none({'Statuses': status, 'where': where}),
+        }
         payload = cast(
             'dict[str, Any]',
             self._client.get(
@@ -218,9 +203,9 @@ class XeroToolSet:
                 'number': invoice.get('InvoiceNumber', ''),
                 'type': invoice.get('Type', ''),
                 'contact_name': contact.get('Name', ''),
-                'total': _format_amount(invoice.get('Total'), currency),
-                'amount_due': _format_amount(invoice.get('AmountDue'), currency),
-                'amount_paid': _format_amount(invoice.get('AmountPaid'), currency),
+                'total': format_amount(invoice.get('Total'), currency),
+                'amount_due': format_amount(invoice.get('AmountDue'), currency),
+                'amount_paid': format_amount(invoice.get('AmountPaid'), currency),
                 'currency': str(currency).upper(),
                 'date': invoice.get('DateString') or invoice.get('Date'),
                 'due_date': invoice.get('DueDateString') or invoice.get('DueDate'),
@@ -262,11 +247,7 @@ class XeroToolSet:
         """
         if page < 1:
             raise ValueError('page must be >= 1')
-        params: dict[str, Any] = {'page': page}
-        if where is not None:
-            params['where'] = where
-        if order is not None:
-            params['order'] = order
+        params: dict[str, Any] = {'page': page, **without_none({'where': where, 'order': order})}
         payload = cast(
             'dict[str, Any]',
             self._client.get(
@@ -294,7 +275,7 @@ class XeroToolSet:
             currency: Any = invoice.get('CurrencyCode') or ''
             summary: dict[str, Any] = {
                 'payment_ref': f'payment_{index}',
-                'amount': _format_amount(payment.get('Amount'), currency),
+                'amount': format_amount(payment.get('Amount'), currency),
                 'date': payment.get('DateString') or payment.get('Date'),
                 'status': payment.get('Status', ''),
                 'invoice_number': invoice.get('InvoiceNumber', ''),

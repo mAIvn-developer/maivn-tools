@@ -10,10 +10,12 @@ from typing import Any, cast
 from maivn import tool_output, toolify, toolset
 
 from ...auth.bearer import BearerTokenAuth
+from .._rows import paginate_summary
 from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_DATABASES_OUTPUT,
     LIST_SCHEMAS_OUTPUT,
@@ -21,11 +23,16 @@ from .output_schemas import (
     LIST_VIEWS_OUTPUT,
     LIST_WAREHOUSES_OUTPUT,
 )
+from ...runtime._payloads import require
+from ...runtime._urls import require_snowflake_account
+from .._sql import without_string_literals
 
 _FORBIDDEN_KEYWORDS = re.compile(
     r'\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|merge|copy|put|get)\b',
     re.IGNORECASE,
 )
+
+_SYSTEM_FUNCTION = re.compile(r'\bsystem\$', re.IGNORECASE)
 
 # Smaller defaults keep agent context windows tidy. Callers can override.
 _DEFAULT_LIST_LIMIT = 25
@@ -42,13 +49,21 @@ def _validate_read_only_sql(sql: object) -> None:
     if not isinstance(sql, str) or not sql.strip():
         raise ValueError('sql must be a non-empty string')
     stripped = sql.strip().rstrip(';')
+    if not stripped.strip():
+        raise ValueError('sql must be a non-empty string')
     if ';' in stripped:
         raise ValueError('Compound statements are not allowed')
     first_word = stripped.split(None, 1)[0].lower()
     if first_word not in {'select', 'with', 'show', 'describe', 'desc', 'explain', 'use'}:
         raise ValueError('Only read statements are allowed')
-    if _FORBIDDEN_KEYWORDS.search(stripped):
+    # Snowflake strings are '...' (backslash or doubled-quote escapes) and $$...$$;
+    # "..." are identifiers. Keywords inside a string are data, not SQL.
+    code = without_string_literals(stripped, dollar_quoted=True)
+    if _FORBIDDEN_KEYWORDS.search(code):
         raise ValueError('Query contains a forbidden mutation keyword')
+    if _SYSTEM_FUNCTION.search(code):
+        # SYSTEM$CANCEL_QUERY, SYSTEM$ABORT_SESSION and peers act from inside a SELECT.
+        raise ValueError('Snowflake SYSTEM$ functions are not allowed')
 
 
 def _rows_from_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -81,44 +96,14 @@ def _rows_from_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
-def _paginate_summary(
-    rows: list[dict[str, Any]],
-    *,
-    key: str,
-    ref_prefix: str,
-    max_results: int,
-    summary_keys: tuple[str, ...] | None = None,
-) -> dict[str, Any]:
-    """Wrap a row list into the standard summary envelope.
-
-    If ``summary_keys`` is supplied, the summary only carries those keys
-    from each row (plus the synthetic ``*_ref``). Otherwise the full row
-    is included.
-    """
-    total = len(rows)
-    slice_ = rows[:max_results]
-    summaries: list[dict[str, Any]] = []
-    for index, row in enumerate(slice_, start=1):
-        if summary_keys is None:
-            payload = dict(row)
-        else:
-            payload = {k: row.get(k) for k in summary_keys if k in row}
-        summary = {f'{ref_prefix}_ref': f'{ref_prefix}_{index}', **payload}
-        summaries.append(summary)
-    return {
-        key: summaries,
-        'returned': len(summaries),
-        'total': total,
-        'truncated': total > len(summaries),
-    }
-
-
 @toolset(prefix='snowflake')
 class SnowflakeToolSet:
     """A connector for the Snowflake SQL API v2.
 
     Args:
-        account: Snowflake account identifier, e.g. ``"xy12345.us-east-1"``.
+        account: Snowflake account identifier: ``"orgname-accountname"`` or a
+            legacy ``"locator.region[.cloud]"`` such as ``"xy12345.us-east-1"``.
+            Any other form raises ``ValueError``.
         token: OAuth bearer or key-pair JWT access token (not a password).
         token_type: Value for the ``X-Snowflake-Authorization-Token-Type``
             header. Defaults to ``"OAUTH"``; pass ``"KEYPAIR_JWT"`` (or
@@ -163,8 +148,7 @@ class SnowflakeToolSet:
         connection: ConnectionMetadata | None = None,
         request_timeout_seconds: int = 60,
     ) -> None:
-        if not account or not token:
-            raise ValueError('account and token are required')
+        require(account=account, token=token)
         self.connection = connection
         self._defaults = {
             'warehouse': warehouse,
@@ -180,7 +164,11 @@ class SnowflakeToolSet:
         if token_type is not None:
             default_headers[_TOKEN_TYPE_HEADER] = token_type
         self._client = HttpClient(
-            base_url=f'https://{account}.snowflakecomputing.com',
+            # orgname-accountname, or a legacy locator (xy12345.us-east-2.aws).
+            base_url=(
+                f'https://{require_snowflake_account(account, name="account")}'
+                '.snowflakecomputing.com'
+            ),
             auth=BearerTokenAuth(token),
             transport=transport,
             default_headers=default_headers,
@@ -270,7 +258,7 @@ class SnowflakeToolSet:
             raise ValueError('statement_handle must be a non-empty string')
         params: dict[str, Any] | None = {'partition': partition} if partition else None
         return self._client.get(
-            f'/api/v2/statements/{statement_handle}',
+            f'/api/v2/statements/{segment(statement_handle)}',
             params=params,
         ).json()
 
@@ -285,7 +273,7 @@ class SnowflakeToolSet:
         if not statement_handle:
             raise ValueError('statement_handle must be a non-empty string')
         return self._client.post(
-            f'/api/v2/statements/{statement_handle}/cancel',
+            f'/api/v2/statements/{segment(statement_handle)}/cancel',
         ).json()
 
     # MARK: - Catalog helpers (build small SHOW queries)
@@ -310,7 +298,7 @@ class SnowflakeToolSet:
             raise ValueError('max_results must be at least 1')
         payload = self._submit_statement('SHOW DATABASES')
         rows = _rows_from_payload(payload)
-        return _paginate_summary(
+        return paginate_summary(
             rows,
             key='databases',
             ref_prefix='database',
@@ -342,7 +330,7 @@ class SnowflakeToolSet:
             sql = 'SHOW SCHEMAS'
         payload = self._submit_statement(sql)
         rows = _rows_from_payload(payload)
-        return _paginate_summary(
+        return paginate_summary(
             rows,
             key='schemas',
             ref_prefix='schema',
@@ -374,7 +362,7 @@ class SnowflakeToolSet:
         sql = f'SHOW TABLES IN {target}' if target else 'SHOW TABLES'
         payload = self._submit_statement(sql)
         rows = _rows_from_payload(payload)
-        return _paginate_summary(
+        return paginate_summary(
             rows,
             key='tables',
             ref_prefix='table',
@@ -403,7 +391,7 @@ class SnowflakeToolSet:
         sql = f'SHOW VIEWS IN {target}' if target else 'SHOW VIEWS'
         payload = self._submit_statement(sql)
         rows = _rows_from_payload(payload)
-        return _paginate_summary(
+        return paginate_summary(
             rows,
             key='views',
             ref_prefix='view',
@@ -447,7 +435,7 @@ class SnowflakeToolSet:
             raise ValueError('max_results must be at least 1')
         payload = self._submit_statement('SHOW WAREHOUSES')
         rows = _rows_from_payload(payload)
-        return _paginate_summary(
+        return paginate_summary(
             rows,
             key='warehouses',
             ref_prefix='warehouse',
@@ -472,7 +460,7 @@ class SnowflakeToolSet:
     def _validate_identifier(identifier: str) -> None:
         if not identifier:
             raise ValueError('identifier must be a non-empty string')
-        if not re.match(r'^[A-Za-z_][A-Za-z0-9_$]*$', identifier):
+        if not re.fullmatch(r'^[A-Za-z_][A-Za-z0-9_$]*$', identifier):
             raise ValueError('identifier must match ^[A-Za-z_][A-Za-z0-9_$]*$ (no quotes)')
 
     @classmethod

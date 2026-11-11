@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from typing import Any, cast
-from urllib.parse import quote
 
 from maivn import tool_output, toolify, toolset
 
@@ -14,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_COMMENTS_OUTPUT, LIST_POSTS_FOR_AUTHOR_OUTPUT
+from ...runtime._payloads import require
 
 # LinkedIn uses monthly API versions (YYYYMM) with a ~12-month rolling support
 # window. 202410 was sunset on 2025-10-15; keep this pinned to a currently
@@ -66,8 +67,7 @@ class LinkedInToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -222,7 +222,7 @@ class LinkedInToolSet:
         """
         if not post_urn:
             raise ValueError('post_urn must be a non-empty string')
-        return self._client.get(f'/rest/posts/{quote(post_urn, safe="")}').json()
+        return self._client.get(f'/rest/posts/{segment(post_urn)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_post(self, post: str | dict[str, Any]) -> dict[str, Any]:
@@ -233,7 +233,7 @@ class LinkedInToolSet:
         ``id``). Destructive and not reversible — confirm with the user.
         """
         post_urn = self._select_post_urn(post)
-        response = self._client.delete(f'/rest/posts/{quote(post_urn, safe="")}')
+        response = self._client.delete(f'/rest/posts/{segment(post_urn)}')
         return {'urn': post_urn, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -299,7 +299,7 @@ class LinkedInToolSet:
         if not post_urn or not actor_urn or not message:
             raise ValueError('post_urn, actor_urn, and message must be non-empty')
         return self._client.post(
-            f'/rest/socialActions/{quote(post_urn, safe="")}/comments',
+            f'/rest/socialActions/{segment(post_urn)}/comments',
             json={
                 'actor': actor_urn,
                 'object': post_urn,
@@ -327,7 +327,7 @@ class LinkedInToolSet:
         if not post_urn:
             raise ValueError('post_urn must be a non-empty string')
         payload: dict[str, Any] = self._client.get(
-            f'/rest/socialActions/{quote(post_urn, safe="")}/comments',
+            f'/rest/socialActions/{segment(post_urn)}/comments',
             params={'count': count},
         ).json()
         if not include_metadata:
@@ -356,7 +356,7 @@ class LinkedInToolSet:
         if not organization_id:
             raise ValueError('organization_id must be a non-empty string')
         return self._client.get(
-            f'/rest/organizations/{organization_id}',
+            f'/rest/organizations/{segment(organization_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

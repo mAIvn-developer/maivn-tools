@@ -46,6 +46,7 @@ from ...auth.base import AuthStrategy, NoAuth
 from ...core.connections import ConnectionMetadata
 from ...core.metadata import ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
+from ...runtime._paths import segment
 from ...runtime.http import HttpClient, HttpTransport
 
 # MARK: Constants
@@ -73,6 +74,9 @@ class HttpEndpoint:
             declared query/body parameter is rejected to keep tool surfaces
             explicit.
         body_params: Parameter names that should be sent in the JSON body.
+        body_param: Name of one parameter whose value IS the JSON body (an
+            OpenAPI ``requestBody``), as opposed to ``body_params``, whose
+            values become fields of the body. Exclusive with ``body_params``.
         static_query: Static query parameters merged into every call.
         static_headers: Static headers merged into every call.
     """
@@ -87,6 +91,7 @@ class HttpEndpoint:
     body_params: tuple[str, ...] = ()
     static_query: dict[str, Any] = field(default_factory=dict)
     static_headers: dict[str, str] = field(default_factory=dict)
+    body_param: str | None = None
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -96,10 +101,16 @@ class HttpEndpoint:
         if not self.path:
             raise ValueError('HttpEndpoint.path is required')
         # Ensure body params are only allowed on bodied verbs.
-        if self.body_params and self.method.upper() in {'GET', 'DELETE', 'HEAD'}:
+        if (self.body_params or self.body_param) and self.method.upper() in {
+            'GET',
+            'DELETE',
+            'HEAD',
+        }:
             raise ValueError(
                 f'HttpEndpoint {self.name!r}: body_params not allowed on {self.method}'
             )
+        if self.body_params and self.body_param:
+            raise ValueError(f'HttpEndpoint {self.name!r}: use body_param or body_params, not both')
 
     @property
     def path_params(self) -> tuple[str, ...]:
@@ -151,7 +162,12 @@ class GenericHttpConnector:
         return [self._build_tool(endpoint) for endpoint in self._endpoints]
 
     def _build_tool(self, endpoint: HttpEndpoint) -> Callable[..., Any]:
-        allowed = set(endpoint.path_params) | set(endpoint.query_params) | set(endpoint.body_params)
+        allowed: set[str] = (
+            set(endpoint.path_params)
+            | set(endpoint.query_params)
+            | set(endpoint.body_params)
+            | ({endpoint.body_param} if endpoint.body_param else set())
+        )
 
         def tool(**kwargs: Any) -> Any:
             unknown = set(kwargs) - allowed
@@ -164,7 +180,8 @@ class GenericHttpConnector:
                     raise TypeError(
                         f'{endpoint.name}() missing required path argument: {placeholder!r}'
                     )
-                path_values[placeholder] = kwargs[placeholder]
+                # One encoded segment: a value cannot add path, query or another host.
+                path_values[placeholder] = segment(kwargs[placeholder])
             rendered_path = endpoint.path.format(**path_values)
 
             params = dict(endpoint.static_query)
@@ -172,9 +189,11 @@ class GenericHttpConnector:
                 if name in kwargs:
                     params[name] = kwargs[name]
 
-            body: dict[str, Any] | None = None
+            body: Any = None
             if endpoint.body_params:
                 body = {name: kwargs[name] for name in endpoint.body_params if name in kwargs}
+            elif endpoint.body_param and endpoint.body_param in kwargs:
+                body = kwargs[endpoint.body_param]
 
             response = self._client.request(
                 method=endpoint.method,

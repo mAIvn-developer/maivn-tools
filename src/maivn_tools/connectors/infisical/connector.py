@@ -14,6 +14,8 @@ from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
 from .output_schemas import LIST_PROJECTS_OUTPUT, LIST_SECRETS_OUTPUT
+from ...runtime._payloads import dict_items, require
+from ...runtime._paths import segment
 
 
 @toolset(prefix='infisical')
@@ -49,8 +51,7 @@ class InfisicalToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -126,19 +127,16 @@ class InfisicalToolSet:
         by default — set ``include_ids=True`` for follow-up tools that
         address a workspace.
         """
-        if not organization_id:
-            raise ValueError('organization_id is required')
+        require(organization_id=organization_id)
         payload: object = self._client.get(
-            f'/api/v2/organizations/{organization_id}/workspaces'
+            f'/api/v2/organizations/{segment(organization_id)}/workspaces'
         ).json()
         raw_workspaces: list[dict[str, Any]] = []
         if isinstance(payload, dict):
             workspaces_field: object = cast(dict[str, Any], payload).get('workspaces', [])
-            if isinstance(workspaces_field, list):
-                items = cast(list[Any], workspaces_field)
-                raw_workspaces = [w for w in items if isinstance(w, dict)]
+            raw_workspaces = dict_items(workspaces_field)
         elif isinstance(payload, list):
-            raw_workspaces = [w for w in cast(list[Any], payload) if isinstance(w, dict)]
+            raw_workspaces = dict_items(cast(list[Any], payload))
         summaries = [
             self._project_summary(workspace, index=index, include_ids=include_ids)
             for index, workspace in enumerate(raw_workspaces, start=1)
@@ -152,9 +150,8 @@ class InfisicalToolSet:
         Returns the raw workspace resource (``id``, ``name``, ``slug``,
         ``environments``, ``createdAt``).
         """
-        if not workspace_id:
-            raise ValueError('workspace_id is required')
-        return self._client.get(f'/api/v1/workspace/{workspace_id}').json()
+        require(workspace_id=workspace_id)
+        return self._client.get(f'/api/v1/workspace/{segment(workspace_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_SECRETS_OUTPUT)
@@ -175,8 +172,7 @@ class InfisicalToolSet:
         values unless you opt in with ``include_values=True``. Use
         get_secret for a single targeted read.
         """
-        if not workspace_id or not environment:
-            raise ValueError('workspace_id and environment are required')
+        require(workspace_id=workspace_id, environment=environment)
         payload: object = self._client.get(
             '/api/v3/secrets/raw',
             params={
@@ -191,9 +187,7 @@ class InfisicalToolSet:
         raw_secrets: list[dict[str, Any]] = []
         if isinstance(payload, dict):
             secrets_field: object = cast(dict[str, Any], payload).get('secrets', [])
-            if isinstance(secrets_field, list):
-                items = cast(list[Any], secrets_field)
-                raw_secrets = [s for s in items if isinstance(s, dict)]
+            raw_secrets = dict_items(secrets_field)
         summaries = [
             self._secret_summary(secret, index=index, include_ids=include_ids)
             for index, secret in enumerate(raw_secrets, start=1)
@@ -220,10 +214,9 @@ class InfisicalToolSet:
         Returns the raw Infisical secret payload. Treat as sensitive —
         do not echo into a final user-facing answer.
         """
-        if not secret_name or not workspace_id or not environment:
-            raise ValueError('secret_name, workspace_id, and environment are required')
+        require(secret_name=secret_name, workspace_id=workspace_id, environment=environment)
         return self._client.get(
-            f'/api/v3/secrets/raw/{secret_name}',
+            f'/api/v3/secrets/raw/{segment(secret_name)}',
             params={
                 'workspaceId': workspace_id,
                 'environment': environment,
@@ -260,7 +253,7 @@ class InfisicalToolSet:
         }
         if secret_comment is not None:
             body['secretComment'] = secret_comment
-        return self._client.post(f'/api/v3/secrets/raw/{secret_name}', json=body).json()
+        return self._client.post(f'/api/v3/secrets/raw/{segment(secret_name)}', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_secret(
@@ -277,10 +270,9 @@ class InfisicalToolSet:
         Returns the updated secret resource. Confirm with the user before
         rotating production secrets.
         """
-        if not secret_name or not workspace_id or not environment:
-            raise ValueError('secret_name, workspace_id, and environment are required')
+        require(secret_name=secret_name, workspace_id=workspace_id, environment=environment)
         return self._client.patch(
-            f'/api/v3/secrets/raw/{secret_name}',
+            f'/api/v3/secrets/raw/{segment(secret_name)}',
             json={
                 'workspaceId': workspace_id,
                 'environment': environment,
@@ -302,10 +294,9 @@ class InfisicalToolSet:
 
         Destructive and unrecoverable. Confirm with the user.
         """
-        if not secret_name or not workspace_id or not environment:
-            raise ValueError('secret_name, workspace_id, and environment are required')
+        require(secret_name=secret_name, workspace_id=workspace_id, environment=environment)
         return self._client.delete(
-            f'/api/v3/secrets/raw/{secret_name}',
+            f'/api/v3/secrets/raw/{segment(secret_name)}',
             json={
                 'workspaceId': workspace_id,
                 'environment': environment,

@@ -13,12 +13,17 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import path_segments, segment
+from ...runtime._payloads import require, without_none
+from ...runtime._urls import require_hostname
 
 # MARK: Summary helpers
 
 
 def _coerce_int_id(candidate: Any, *keys: str) -> int:
     """Coerce a value to an integer ID from a raw int/str, dict, or list of dicts."""
+    if isinstance(candidate, bool):
+        raise ValueError('a boolean is not an id')
     if isinstance(candidate, int):
         return candidate
     if isinstance(candidate, str):
@@ -30,7 +35,7 @@ def _coerce_int_id(candidate: Any, *keys: str) -> int:
         mapping = cast(dict[Any, Any], candidate)
         for key in keys:
             value: Any = mapping.get(key)
-            if isinstance(value, int):
+            if isinstance(value, int) and not isinstance(value, bool):
                 return value
             if isinstance(value, str):
                 try:
@@ -185,12 +190,11 @@ class DbtCloudToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not account_id or not api_token:
-            raise ValueError('account_id and api_token are required')
+        require(account_id=account_id, api_token=api_token)
         self.connection = connection
-        self._account_id = account_id
+        self._account_id = segment(account_id)
         self._client = HttpClient(
-            base_url=f'https://{host}',
+            base_url=f'https://{require_hostname(host, name="host")}',
             auth=ApiKeyAuth(api_token, header='Authorization', prefix='Token'),
             transport=transport,
             default_headers={
@@ -250,7 +254,7 @@ class DbtCloudToolSet:
         if not resolved_id:
             raise ValueError('project_id is required')
         project: dict[str, Any] = self._client.get(
-            f'/api/v2/accounts/{self._account_id}/projects/{resolved_id}/'
+            f'/api/v2/accounts/{self._account_id}/projects/{segment(resolved_id)}/'
         ).json()
         return project
 
@@ -341,7 +345,7 @@ class DbtCloudToolSet:
         if not resolved_id:
             raise ValueError('job_id is required')
         job: dict[str, Any] = self._client.get(
-            f'/api/v2/accounts/{self._account_id}/jobs/{resolved_id}/'
+            f'/api/v2/accounts/{self._account_id}/jobs/{segment(resolved_id)}/'
         ).json()
         return job
 
@@ -366,17 +370,19 @@ class DbtCloudToolSet:
         resolved_id = _coerce_int_id(job_id, 'job_id', 'id')
         if not resolved_id or not cause:
             raise ValueError('job_id and cause are required')
-        body: dict[str, Any] = {'cause': cause}
-        if git_branch is not None:
-            body['git_branch'] = git_branch
-        if git_sha is not None:
-            body['git_sha'] = git_sha
-        if schema_override is not None:
-            body['schema_override'] = schema_override
-        if steps_override is not None:
-            body['steps_override'] = steps_override
+        body: dict[str, Any] = {
+            'cause': cause,
+            **without_none(
+                {
+                    'git_branch': git_branch,
+                    'git_sha': git_sha,
+                    'schema_override': schema_override,
+                    'steps_override': steps_override,
+                }
+            ),
+        }
         run: dict[str, Any] = self._client.post(
-            f'/api/v2/accounts/{self._account_id}/jobs/{resolved_id}/run/',
+            f'/api/v2/accounts/{self._account_id}/jobs/{segment(resolved_id)}/run/',
             json=body,
         ).json()
         return run
@@ -409,11 +415,8 @@ class DbtCloudToolSet:
             'order_by': order_by,
             'limit': limit,
             'offset': offset,
+            **without_none({'job_definition_id': job_definition_id, 'status': status}),
         }
-        if job_definition_id is not None:
-            params['job_definition_id'] = job_definition_id
-        if status is not None:
-            params['status'] = status
         payload: dict[str, Any] = self._client.get(
             f'/api/v2/accounts/{self._account_id}/runs/', params=params
         ).json()
@@ -448,7 +451,7 @@ class DbtCloudToolSet:
         if include_related is not None:
             params['include_related'] = ','.join(include_related)
         run: dict[str, Any] = self._client.get(
-            f'/api/v2/accounts/{self._account_id}/runs/{resolved_id}/',
+            f'/api/v2/accounts/{self._account_id}/runs/{segment(resolved_id)}/',
             params=params or None,
         ).json()
         return run
@@ -466,7 +469,7 @@ class DbtCloudToolSet:
         if not resolved_id:
             raise ValueError('run_id is required')
         run: dict[str, Any] = self._client.post(
-            f'/api/v2/accounts/{self._account_id}/runs/{resolved_id}/cancel/'
+            f'/api/v2/accounts/{self._account_id}/runs/{segment(resolved_id)}/cancel/'
         ).json()
         return run
 
@@ -481,7 +484,7 @@ class DbtCloudToolSet:
         if not resolved_id:
             raise ValueError('run_id is required')
         artifacts: dict[str, Any] = self._client.get(
-            f'/api/v2/accounts/{self._account_id}/runs/{resolved_id}/artifacts/'
+            f'/api/v2/accounts/{self._account_id}/runs/{segment(resolved_id)}/artifacts/'
         ).json()
         return artifacts
 
@@ -498,7 +501,7 @@ class DbtCloudToolSet:
         if not resolved_id or not path:
             raise ValueError('run_id and path are required')
         response = self._client.get(
-            f'/api/v2/accounts/{self._account_id}/runs/{resolved_id}/artifacts/{path}'
+            f'/api/v2/accounts/{self._account_id}/runs/{segment(resolved_id)}/artifacts/{path_segments(path)}'
         )
         try:
             content: dict[str, Any] = response.json()

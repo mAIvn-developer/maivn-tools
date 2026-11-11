@@ -14,7 +14,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import path_segments, segment
 from .output_schemas import LIST_BUCKETS_OUTPUT, LIST_OBJECTS_OUTPUT, LIST_USERS_OUTPUT
+from ...runtime._payloads import require, without_none
 
 _VALID_IDENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 
@@ -26,7 +28,7 @@ _DEFAULT_SELECT_LIMIT = 100
 def _validate_ident(name: str, kind: str) -> None:
     if not name:
         raise ValueError(f'{kind} must be a non-empty string')
-    if not _VALID_IDENT.match(name):
+    if not _VALID_IDENT.fullmatch(name):
         raise ValueError(f'{kind} must match ^[A-Za-z_][A-Za-z0-9_]*$')
 
 
@@ -182,8 +184,7 @@ class SupabaseToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not project_url or not api_key:
-            raise ValueError('project_url and api_key are required')
+        require(project_url=project_url, api_key=api_key)
         self.connection = connection
         self._schema = schema
         self._client = HttpClient(
@@ -266,7 +267,7 @@ class SupabaseToolSet:
         method = 'HEAD' if head else 'GET'
         response = self._client.request(
             method,
-            f'/rest/v1/{table}',
+            f'/rest/v1/{segment(table)}',
             params=params,
             headers=headers,
         )
@@ -316,7 +317,7 @@ class SupabaseToolSet:
         if on_conflict is not None:
             params['on_conflict'] = on_conflict
         return self._client.post(
-            f'/rest/v1/{table}',
+            f'/rest/v1/{segment(table)}',
             params=params or None,
             headers=headers,
             json=rows,
@@ -351,7 +352,7 @@ class SupabaseToolSet:
         if return_representation:
             headers['Prefer'] = 'return=representation'
         return self._client.patch(
-            f'/rest/v1/{table}',
+            f'/rest/v1/{segment(table)}',
             params=params,
             headers=headers,
             json=values,
@@ -379,7 +380,7 @@ class SupabaseToolSet:
             _validate_ident(col, 'filter column')
             params[col] = expr
         response = self._client.delete(
-            f'/rest/v1/{table}',
+            f'/rest/v1/{segment(table)}',
             params=params,
             headers={'Content-Profile': schema or self._schema},
         )
@@ -401,7 +402,7 @@ class SupabaseToolSet:
         """
         _validate_ident(function_name, 'function_name')
         return self._client.post(
-            f'/rest/v1/rpc/{function_name}',
+            f'/rest/v1/rpc/{segment(function_name)}',
             json=args or {},
             headers={'Content-Profile': schema or self._schema},
         ).json()
@@ -504,7 +505,7 @@ class SupabaseToolSet:
         GoTrue user resource.
         """
         resolved = _extract_id(user_id, keys=('user_id', 'id'))
-        return self._client.get(f'/auth/v1/admin/users/{resolved}').json()
+        return self._client.get(f'/auth/v1/admin/users/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_user(
@@ -526,21 +527,12 @@ class SupabaseToolSet:
         """
         if not email and not phone:
             raise ValueError('email or phone is required')
-        body: dict[str, Any] = {}
-        if email is not None:
-            body['email'] = email
-        if phone is not None:
-            body['phone'] = phone
-        if password is not None:
-            body['password'] = password
+        body: dict[str, Any] = without_none({'email': email, 'phone': phone, 'password': password})
         if email_confirm:
             body['email_confirm'] = True
         if phone_confirm:
             body['phone_confirm'] = True
-        if user_metadata is not None:
-            body['user_metadata'] = user_metadata
-        if app_metadata is not None:
-            body['app_metadata'] = app_metadata
+        body.update(without_none({'user_metadata': user_metadata, 'app_metadata': app_metadata}))
         return self._client.post('/auth/v1/admin/users', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -554,7 +546,7 @@ class SupabaseToolSet:
         resolved = _extract_id(user_id, keys=('user_id', 'id'))
         if not fields:
             raise ValueError('fields must be a non-empty dict')
-        return self._client.put(f'/auth/v1/admin/users/{resolved}', json=fields).json()
+        return self._client.put(f'/auth/v1/admin/users/{segment(resolved)}', json=fields).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_user(self, user_id: Any) -> dict[str, Any]:
@@ -565,7 +557,7 @@ class SupabaseToolSet:
         (``include_ids=True``). Confirm with the user before calling.
         """
         resolved = _extract_id(user_id, keys=('user_id', 'id'))
-        self._client.delete(f'/auth/v1/admin/users/{resolved}')
+        self._client.delete(f'/auth/v1/admin/users/{segment(resolved)}')
         return {'id': resolved, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -630,11 +622,14 @@ class SupabaseToolSet:
         """
         if not bucket_id:
             raise ValueError('bucket_id must be a non-empty string')
-        body: dict[str, Any] = {'id': bucket_id, 'name': name or bucket_id, 'public': public}
-        if file_size_limit is not None:
-            body['file_size_limit'] = file_size_limit
-        if allowed_mime_types is not None:
-            body['allowed_mime_types'] = allowed_mime_types
+        body: dict[str, Any] = {
+            'id': bucket_id,
+            'name': name or bucket_id,
+            'public': public,
+            **without_none(
+                {'file_size_limit': file_size_limit, 'allowed_mime_types': allowed_mime_types}
+            ),
+        }
         return self._client.post('/storage/v1/bucket', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -647,7 +642,7 @@ class SupabaseToolSet:
         Confirm with the user before calling.
         """
         resolved = _extract_id(bucket_id, keys=('bucket_id', 'id', 'name'))
-        self._client.delete(f'/storage/v1/bucket/{resolved}')
+        self._client.delete(f'/storage/v1/bucket/{segment(resolved)}')
         return {'id': resolved, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -681,7 +676,9 @@ class SupabaseToolSet:
             'offset': offset,
             'sortBy': {'column': sort_by, 'order': 'asc'},
         }
-        payload: Any = self._client.post(f'/storage/v1/object/list/{resolved}', json=body).json()
+        payload: Any = self._client.post(
+            f'/storage/v1/object/list/{segment(resolved)}', json=body
+        ).json()
         if not include_metadata:
             return payload
         items: list[Any] = cast('list[Any]', payload) if isinstance(payload, list) else []
@@ -715,7 +712,7 @@ class SupabaseToolSet:
         if download:
             body['download'] = True
         return self._client.post(
-            f'/storage/v1/object/sign/{resolved}/{path}',
+            f'/storage/v1/object/sign/{segment(resolved)}/{path_segments(path)}',
             json=body,
         ).json()
 
@@ -732,7 +729,7 @@ class SupabaseToolSet:
         resolved = _extract_id(bucket_id, keys=('bucket_id', 'id', 'name'))
         if not path:
             raise ValueError('path must be a non-empty string')
-        self._client.delete(f'/storage/v1/object/{resolved}/{path}')
+        self._client.delete(f'/storage/v1/object/{segment(resolved)}/{path_segments(path)}')
         return {'bucket': resolved, 'path': path, 'deleted': True}
 
     # MARK: - Edge functions
@@ -754,7 +751,7 @@ class SupabaseToolSet:
         if not function_name:
             raise ValueError('function_name must be a non-empty string')
         response = self._client.post(
-            f'/functions/v1/{function_name}',
+            f'/functions/v1/{segment(function_name)}',
             json=body if body is not None else {},
             headers=headers or None,
         )

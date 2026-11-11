@@ -12,6 +12,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import FORM_CONTENT_TYPE, form_body, require, without_none
 
 # Default pinned Stripe API version. Pinning makes response shapes
 # deterministic; this is a current Basil release. In Basil the Subscription
@@ -137,8 +139,7 @@ class StripeToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         headers: dict[str, str] = {'Accept': 'application/json'}
         if api_version is not None:
@@ -148,14 +149,24 @@ class StripeToolSet:
             auth=BearerTokenAuth(api_key),
             transport=transport,
             default_headers=headers,
+            # Stripe documents Idempotency-Key on every POST.
+            idempotency_header='Idempotency-Key',
         )
 
     @property
     def client(self) -> HttpClient:
         return self._client
 
-    def _form_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._client.post(path, params=stripe_form_encode(payload)).json()
+    def _form_post(
+        self, path: str, payload: dict[str, Any], *, idempotency_key: str | None = None
+    ) -> dict[str, Any]:
+        # Stripe takes POST fields as a form body; in the URL they would reach logs.
+        return self._client.post(
+            path,
+            data=form_body(stripe_form_encode(payload)),
+            headers={'Content-Type': FORM_CONTENT_TYPE},
+            idempotency_key=idempotency_key,
+        ).json()
 
     # MARK: - Customers
 
@@ -187,13 +198,12 @@ class StripeToolSet:
         """
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'limit': limit}
-        if email is not None:
-            params['email'] = email
-        if starting_after is not None:
-            params['starting_after'] = starting_after
-        if ending_before is not None:
-            params['ending_before'] = ending_before
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none(
+                {'email': email, 'starting_after': starting_after, 'ending_before': ending_before}
+            ),
+        }
         payload: dict[str, Any] = self._client.get('/v1/customers', params=params).json()
         customers: list[Any] = payload.get('data', [])
         summaries: list[dict[str, Any]] = []
@@ -235,7 +245,7 @@ class StripeToolSet:
         """
         if not customer_id:
             raise ValueError('customer_id must be a non-empty string')
-        return self._client.get(f'/v1/customers/{customer_id}').json()
+        return self._client.get(f'/v1/customers/{segment(customer_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_customer(self, **fields: Any) -> dict[str, Any]:
@@ -262,7 +272,7 @@ class StripeToolSet:
         resolved = _coerce_id(customer_id, prefix='cus_')
         if not fields:
             raise ValueError('at least one field is required')
-        return self._form_post(f'/v1/customers/{resolved}', fields)
+        return self._form_post(f'/v1/customers/{segment(resolved)}', fields)
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_customer(self, customer_id: Any) -> dict[str, Any]:
@@ -272,7 +282,7 @@ class StripeToolSet:
         accepts the raw ID or the dict from a list/get tool.
         """
         resolved = _coerce_id(customer_id, prefix='cus_')
-        return self._client.delete(f'/v1/customers/{resolved}').json()
+        return self._client.delete(f'/v1/customers/{segment(resolved)}').json()
 
     # MARK: - Subscriptions
 
@@ -295,11 +305,10 @@ class StripeToolSet:
         """
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'limit': limit}
-        if customer is not None:
-            params['customer'] = customer
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'customer': customer, 'status': status}),
+        }
         payload: dict[str, Any] = self._client.get('/v1/subscriptions', params=params).json()
         subscriptions: list[Any] = payload.get('data', [])
         summaries: list[dict[str, Any]] = []
@@ -405,7 +414,7 @@ class StripeToolSet:
         if prorate is not None:
             params['prorate'] = str(prorate).lower()
         return self._client.delete(
-            f'/v1/subscriptions/{resolved}',
+            f'/v1/subscriptions/{segment(resolved)}',
             params=params or None,
         ).json()
 
@@ -430,11 +439,10 @@ class StripeToolSet:
         """
         if limit < 1 or limit > 100:
             raise ValueError('limit must be between 1 and 100')
-        params: dict[str, Any] = {'limit': limit}
-        if customer is not None:
-            params['customer'] = customer
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'customer': customer, 'status': status}),
+        }
         payload: dict[str, Any] = self._client.get('/v1/invoices', params=params).json()
         invoices: list[Any] = payload.get('data', [])
         summaries: list[dict[str, Any]] = []
@@ -484,7 +492,7 @@ class StripeToolSet:
         finalized invoice resource.
         """
         resolved = _coerce_id(invoice_id, prefix='in_')
-        return self._client.post(f'/v1/invoices/{resolved}/finalize').json()
+        return self._client.post(f'/v1/invoices/{segment(resolved)}/finalize').json()
 
     # MARK: - Payment intents & refunds
 
@@ -508,19 +516,15 @@ class StripeToolSet:
         """
         if amount < 1 or not currency:
             raise ValueError('amount must be > 0 and currency must be non-empty')
-        body: dict[str, Any] = {'amount': amount, 'currency': currency, **fields}
-        if customer is not None:
-            body['customer'] = customer
-        if payment_method is not None:
-            body['payment_method'] = payment_method
-        if confirm is not None:
-            body['confirm'] = confirm
-        response = self._client.post(
-            '/v1/payment_intents',
-            params=stripe_form_encode(body),
-            idempotency_key=idempotency_key,
-        )
-        return response.json()
+        body: dict[str, Any] = {
+            'amount': amount,
+            'currency': currency,
+            **fields,
+            **without_none(
+                {'customer': customer, 'payment_method': payment_method, 'confirm': confirm}
+            ),
+        }
+        return self._form_post('/v1/payment_intents', body, idempotency_key=idempotency_key)
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def confirm_payment_intent(self, payment_intent_id: str, **fields: Any) -> dict[str, Any]:
@@ -528,7 +532,7 @@ class StripeToolSet:
         if not payment_intent_id:
             raise ValueError('payment_intent_id must be a non-empty string')
         return self._form_post(
-            f'/v1/payment_intents/{payment_intent_id}/confirm',
+            f'/v1/payment_intents/{segment(payment_intent_id)}/confirm',
             fields,
         )
 
@@ -557,16 +561,8 @@ class StripeToolSet:
             body['charge'] = _coerce_id(charge, prefix='ch_')
         if payment_intent is not None:
             body['payment_intent'] = _coerce_id(payment_intent, prefix='pi_')
-        if amount is not None:
-            body['amount'] = amount
-        if reason is not None:
-            body['reason'] = reason
-        response = self._client.post(
-            '/v1/refunds',
-            params=stripe_form_encode(body),
-            idempotency_key=idempotency_key,
-        )
-        return response.json()
+        body.update(without_none({'amount': amount, 'reason': reason}))
+        return self._form_post('/v1/refunds', body, idempotency_key=idempotency_key)
 
     # MARK: - Charges & disputes
 
@@ -667,7 +663,7 @@ class StripeToolSet:
         """Update a dispute (submit evidence). Returns the updated dispute."""
         if not dispute_id:
             raise ValueError('dispute_id must be a non-empty string')
-        return self._form_post(f'/v1/disputes/{dispute_id}', fields)
+        return self._form_post(f'/v1/disputes/{segment(dispute_id)}', fields)
 
     # MARK: - Checkout & products
 

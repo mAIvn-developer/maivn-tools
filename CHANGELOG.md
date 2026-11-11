@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-10
+
+### Added
+- Batched document editing and presentation layout inspection.
+- Artifact ownership and revision tracking for document workflows.
+
+### Changed
+- Requires maivn SDK 2.7.0 or newer in the 2.x line.
+- File moves refuse to overwrite a directory or filesystem root.
+
+### Fixed
+- File-operation safeguards and HTTP request idempotency.
+
 ## [2.0.0] - 2026-09-28
 
 The 2.x line pairs with the maivn 2.0.0 SDK and mAIvn Platform v2. It is not a drop-in upgrade from 0.1.x.

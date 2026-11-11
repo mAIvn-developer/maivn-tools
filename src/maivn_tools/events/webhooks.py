@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import time
 from base64 import b64decode
 from collections.abc import Callable, Mapping
@@ -77,7 +78,11 @@ def verify_hmac_signature(
     mac = hmac.new(key, payload, hasher)
     if encoding == 'hex':
         expected = mac.hexdigest()
-        provided = signature.strip()
+        # Hex digits are case-insensitive; providers differ in which case they send.
+        provided = signature.strip().lower()
+        if not provided.isascii():
+            # compare_digest raises TypeError on non-ASCII str; a forged header is a mismatch.
+            raise SignatureMismatchError('Signature does not match payload')
     elif encoding == 'base64':
         expected = mac.digest()
         try:
@@ -105,6 +110,16 @@ class WebhookVerifier:
         timestamp_header: Optional header containing a Unix timestamp.
         tolerance_seconds: Maximum allowed clock skew when
             ``timestamp_header`` is provided.
+        signed_content: For providers whose documented scheme signs the
+            timestamp with the body, the signed content as a template with
+            one ``{timestamp}`` and one ``{body}`` placeholder (Slack:
+            ``'v0:{timestamp}:{body}'``; Stripe-style: ``'{timestamp}.{body}'``).
+            Requires ``timestamp_header``. ``None`` (the default) signs the
+            body alone, which is all a body-only provider allows; such a
+            scheme cannot detect a replay with a refreshed timestamp.
+        signature_prefix: Scheme prefix the provider puts before the digest
+            in the signature header (Slack: ``'v0='``); a signature without
+            it is refused.
     """
 
     secret: str
@@ -113,6 +128,22 @@ class WebhookVerifier:
     encoding: str = 'hex'
     timestamp_header: str | None = None
     tolerance_seconds: int = 300
+    signed_content: str | None = None
+    signature_prefix: str = ''
+
+    def __post_init__(self) -> None:
+        """Refuse a ``signed_content`` template that cannot bind timestamp and body."""
+        if self.signed_content is None:
+            return
+        if self.timestamp_header is None:
+            message = 'signed_content requires timestamp_header'
+            raise ValueError(message)
+        if (
+            self.signed_content.count('{timestamp}') != 1
+            or self.signed_content.count('{body}') != 1
+        ):
+            message = 'signed_content must contain {timestamp} and {body} exactly once each'
+            raise ValueError(message)
 
     def verify(
         self,
@@ -131,6 +162,12 @@ class WebhookVerifier:
         if signature is None:
             raise SignatureMismatchError(f'Missing signature header {self.signature_header!r}')
 
+        if self.signature_prefix:
+            if not signature.startswith(self.signature_prefix):
+                raise SignatureMismatchError('Signature does not carry the expected scheme prefix')
+            signature = signature.removeprefix(self.signature_prefix)
+
+        signed = payload
         if self.timestamp_header is not None:
             ts_value = _lookup_header(headers, self.timestamp_header)
             if ts_value is None:
@@ -139,13 +176,23 @@ class WebhookVerifier:
                 ts = float(ts_value)
             except ValueError as exc:
                 raise SignatureMismatchError('Timestamp header is not numeric') from exc
+            if not math.isfinite(ts):
+                # NaN compares false with everything, so it would pass the window check.
+                raise SignatureMismatchError('Timestamp header is not a finite number')
             reference = now if now is not None else time.time()
             if abs(reference - ts) > self.tolerance_seconds:
                 raise SignatureMismatchError('Timestamp outside allowed tolerance; possible replay')
+            if self.signed_content is not None:
+                before, after = self.signed_content.split('{body}')
+                signed = (
+                    before.replace('{timestamp}', ts_value).encode('utf-8')
+                    + payload
+                    + after.replace('{timestamp}', ts_value).encode('utf-8')
+                )
 
         verify_hmac_signature(
             self.secret,
-            payload,
+            signed,
             signature,
             algorithm=self.algorithm,
             encoding=self.encoding,

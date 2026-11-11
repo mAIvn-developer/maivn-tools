@@ -6,6 +6,7 @@ from maivn_contracts.artifacts import GeneratedFile
 
 from .dependencies import CompositionDependencyError, requires_composition
 from .models import (
+    BlockPlacement,
     BlockPosition,
     CompositionContent,
     CompositionReference,
@@ -18,6 +19,7 @@ from .models import (
 from .toolset import DocumentsToolSet
 
 __all__ = [
+    'BlockPlacement',
     'BlockPosition',
     'CompositionContent',
     'CompositionDependencyError',

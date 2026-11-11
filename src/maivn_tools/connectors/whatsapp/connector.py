@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: - Constants
 
@@ -57,10 +59,9 @@ class WhatsAppBusinessToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token or not phone_number_id:
-            raise ValueError('access_token and phone_number_id are required')
+        require(access_token=access_token, phone_number_id=phone_number_id)
         self.connection = connection
-        self._version = graph_version
+        self._version = segment(graph_version)
         self._phone_id = phone_number_id
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -78,7 +79,7 @@ class WhatsAppBusinessToolSet:
 
     def _phone_path(self, suffix: str, phone_id: str | None = None) -> str:
         pid = phone_id or self._phone_id
-        return f'/{self._version}/{pid}{suffix}'
+        return f'/{self._version}/{segment(pid)}{suffix}'
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def send_text(
@@ -96,8 +97,7 @@ class WhatsAppBusinessToolSet:
         the new message handle in ``messages[0].id`` -- pass it to
         :meth:`mark_message_read` if applicable.
         """
-        if not to or not body:
-            raise ValueError('to and body are required')
+        require(to=to, body=body)
         payload = {
             'messaging_product': 'whatsapp',
             'recipient_type': 'individual',
@@ -124,8 +124,7 @@ class WhatsAppBusinessToolSet:
         :meth:`list_message_templates`. ``language_code`` is e.g.
         ``"en_US"``.
         """
-        if not to or not template_name or not language_code:
-            raise ValueError('to, template_name, and language_code are required')
+        require(to=to, template_name=template_name, language_code=language_code)
         template: dict[str, Any] = {
             'name': template_name,
             'language': {'code': language_code},
@@ -158,21 +157,14 @@ class WhatsAppBusinessToolSet:
         (uploaded asset). ``media_type`` is one of ``"image"``, ``"audio"``,
         ``"video"``, ``"document"``, or ``"sticker"``.
         """
-        if not to:
-            raise ValueError('to is required')
+        require(to=to)
         if media_type not in {'image', 'audio', 'video', 'document', 'sticker'}:
             raise ValueError('media_type must be image/audio/video/document/sticker')
         if (link is None) == (media_id is None):
             raise ValueError('Provide exactly one of link or media_id')
-        media: dict[str, Any] = {}
-        if link is not None:
-            media['link'] = link
-        if media_id is not None:
-            media['id'] = media_id
-        if caption is not None:
-            media['caption'] = caption
-        if filename is not None:
-            media['filename'] = filename
+        media: dict[str, Any] = without_none(
+            {'link': link, 'id': media_id, 'caption': caption, 'filename': filename}
+        )
         payload = {
             'messaging_product': 'whatsapp',
             'to': to,
@@ -204,9 +196,8 @@ class WhatsAppBusinessToolSet:
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_media_metadata(self, media_id: str) -> dict[str, Any]:
         """Return metadata (including a temporary download URL) for media."""
-        if not media_id:
-            raise ValueError('media_id is required')
-        return self._client.get(f'/{self._version}/{media_id}').json()
+        require(media_id=media_id)
+        return self._client.get(f'/{self._version}/{segment(media_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_media(self, media_id: str) -> dict[str, Any]:
@@ -214,17 +205,15 @@ class WhatsAppBusinessToolSet:
 
         Destructive: the asset is removed and cannot be recovered.
         """
-        if not media_id:
-            raise ValueError('media_id is required')
-        response = self._client.delete(f'/{self._version}/{media_id}')
+        require(media_id=media_id)
+        response = self._client.delete(f'/{self._version}/{segment(media_id)}')
         return {'media_id': media_id, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_phone_numbers(self, waba_id: str) -> dict[str, Any]:
         """List phone numbers owned by a WhatsApp Business Account."""
-        if not waba_id:
-            raise ValueError('waba_id is required')
-        return self._client.get(f'/{self._version}/{waba_id}/phone_numbers').json()
+        require(waba_id=waba_id)
+        return self._client.get(f'/{self._version}/{segment(waba_id)}/phone_numbers').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_message_templates(
@@ -243,10 +232,9 @@ class WhatsAppBusinessToolSet:
         Raw template IDs are omitted by default; pass ``include_ids=True``
         when needed. ``include_metadata=False`` returns the raw Graph response.
         """
-        if not waba_id:
-            raise ValueError('waba_id is required')
+        require(waba_id=waba_id)
         payload: dict[str, Any] = self._client.get(
-            f'/{self._version}/{waba_id}/message_templates',
+            f'/{self._version}/{segment(waba_id)}/message_templates',
             params={'limit': limit},
         ).json()
         if not include_metadata:
@@ -284,12 +272,11 @@ class WhatsAppBusinessToolSet:
         components: list[dict[str, Any]],
     ) -> dict[str, Any]:
         """Create a message template (subject to Meta review)."""
-        if not waba_id or not name or not language or not category:
-            raise ValueError('waba_id, name, language, and category are required')
+        require(waba_id=waba_id, name=name, language=language, category=category)
         if not components:
             raise ValueError('components must be non-empty')
         return self._client.post(
-            f'/{self._version}/{waba_id}/message_templates',
+            f'/{self._version}/{segment(waba_id)}/message_templates',
             json={
                 'name': name,
                 'language': language,

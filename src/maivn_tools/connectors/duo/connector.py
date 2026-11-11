@@ -25,7 +25,11 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import text_id_from
+from ...runtime._urls import require_hostname
 from .output_schemas import LIST_GROUPS_OUTPUT, LIST_PHONES_OUTPUT, LIST_USERS_OUTPUT
+from ...runtime._payloads import require, without_none
+from ...runtime._paths import segment
 
 # Default authentication-log lookback window: 24 hours, expressed in
 # milliseconds. The v2 logs endpoint requires both mintime and maxtime as
@@ -58,7 +62,11 @@ class _DuoAuth(AuthStrategy):
             else:
                 flat_params.append((key, str(value)))
         flat_params.sort()
-        encoded = urllib.parse.urlencode(flat_params)
+        # Duo signs RFC 3986 encoding (space as %20, '~' unreserved), not form encoding.
+        encoded = '&'.join(
+            f'{urllib.parse.quote(key, "~")}={urllib.parse.quote(value, "~")}'
+            for key, value in flat_params
+        )
         date = email.utils.formatdate(usegmt=True)
         canonical = '\n'.join([date, method, self._host, path, encoded])
         signature = hmac.new(
@@ -108,8 +116,8 @@ class DuoToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not ikey or not skey or not api_host:
-            raise ValueError('ikey, skey, and api_host are required')
+        require(ikey=ikey, skey=skey, api_host=api_host)
+        require_hostname(api_host, name='api_host')
         self.connection = connection
         self._client = HttpClient(
             base_url=f'https://{api_host}',
@@ -183,15 +191,9 @@ class DuoToolSet:
 
     @staticmethod
     def _resolve_user_id(user_or_id: Any) -> str:
-        if isinstance(user_or_id, str) and user_or_id:
-            return user_or_id
-        if isinstance(user_or_id, dict):
-            mapping = cast('dict[str, Any]', user_or_id)
-            for key in ('user_id', 'id'):
-                value: Any = mapping.get(key)
-                if isinstance(value, str) and value:
-                    return value
-        raise ValueError("expected a user id string or a user dict with 'user_id'")
+        return text_id_from(
+            user_or_id, ('user_id', 'id'), "expected a user id string or a user dict with 'user_id'"
+        )
 
     @staticmethod
     def _coerce_response(payload: Any) -> list[dict[str, Any]]:
@@ -244,9 +246,8 @@ class DuoToolSet:
         Returns the raw Duo user resource including enrolled phones,
         tokens, groups, and bypass codes.
         """
-        if not user_id:
-            raise ValueError('user_id is required')
-        return self._client.get(f'/admin/v1/users/{user_id}').json()
+        require(user_id=user_id)
+        return self._client.get(f'/admin/v1/users/{segment(user_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_user(
@@ -264,8 +265,7 @@ class DuoToolSet:
         ``"pending deletion"`` is a read-only status the API returns and
         cannot be set as input.
         """
-        if not username:
-            raise ValueError('username is required')
+        require(username=username)
         if status not in {
             'active',
             'bypass',
@@ -273,11 +273,11 @@ class DuoToolSet:
             'locked out',
         }:
             raise ValueError('invalid status')
-        params: dict[str, Any] = {'username': username, 'status': status}
-        if email is not None:
-            params['email'] = email
-        if realname is not None:
-            params['realname'] = realname
+        params: dict[str, Any] = {
+            'username': username,
+            'status': status,
+            **without_none({'email': email, 'realname': realname}),
+        }
         return self._client.post('/admin/v1/users', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
@@ -290,7 +290,7 @@ class DuoToolSet:
         """
         resolved_id = self._resolve_user_id(user_id)
         return self._client.post(
-            f'/admin/v1/users/{resolved_id}',
+            f'/admin/v1/users/{segment(resolved_id)}',
             params={'status': 'disabled'},
         ).json()
 
@@ -302,7 +302,7 @@ class DuoToolSet:
         codes. Confirm with the user before calling.
         """
         resolved_id = self._resolve_user_id(user_id)
-        return self._client.delete(f'/admin/v1/users/{resolved_id}').json()
+        return self._client.delete(f'/admin/v1/users/{segment(resolved_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_PHONES_OUTPUT)
@@ -371,11 +371,10 @@ class DuoToolSet:
 
         Returns the Duo response.
         """
-        if not group_id:
-            raise ValueError('group_id is required')
+        require(group_id=group_id)
         resolved_id = self._resolve_user_id(user_id)
         return self._client.post(
-            f'/admin/v1/users/{resolved_id}/groups',
+            f'/admin/v1/users/{segment(resolved_id)}/groups',
             params={'group_id': group_id},
         ).json()
 

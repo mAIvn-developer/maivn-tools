@@ -13,36 +13,22 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from ..google_workspace._shared import TokenSource, make_bearer_auth
 from .output_schemas import LIST_DATASETS_OUTPUT, LIST_TABLES_OUTPUT
+from ...runtime._payloads import without_none
+from .._sql import validate_read_only_sql as _validate_read_only_sql
 
 # MARK: - Constants
-
-_FORBIDDEN_KEYWORDS = re.compile(
-    r'\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|merge)\b',
-    re.IGNORECASE,
-)
 
 # Smaller defaults keep agent context windows tidy. Callers can override.
 _DEFAULT_LIST_LIMIT = 25
 _DEFAULT_SAMPLE_LIMIT = 5
 _DEFAULT_QUERY_LIMIT = 100
+_DEFAULT_MAX_BYTES_BILLED = 10 * 1024**3  # 10 GiB
 
 
 # MARK: - Helpers
-
-
-def _validate_read_only_sql(sql: object) -> None:
-    if not isinstance(sql, str) or not sql.strip():
-        raise ValueError('sql must be a non-empty string')
-    stripped = sql.strip().rstrip(';')
-    if ';' in stripped:
-        raise ValueError('Compound statements are not allowed')
-    first_word = stripped.split(None, 1)[0].lower()
-    if first_word not in {'select', 'with', 'explain'}:
-        raise ValueError('Only SELECT, WITH, and EXPLAIN statements are allowed')
-    if _FORBIDDEN_KEYWORDS.search(stripped):
-        raise ValueError('Query contains a forbidden mutation keyword')
 
 
 _VALID_ID = re.compile(r'^[A-Za-z_][A-Za-z0-9_-]*$')
@@ -51,7 +37,7 @@ _VALID_ID = re.compile(r'^[A-Za-z_][A-Za-z0-9_-]*$')
 def _validate_id(value: str, kind: str) -> None:
     if not value:
         raise ValueError(f'{kind} must be a non-empty string')
-    if not _VALID_ID.match(value):
+    if not _VALID_ID.fullmatch(value):
         raise ValueError(f'{kind} must match ^[A-Za-z_][A-Za-z0-9_-]*$')
 
 
@@ -131,10 +117,17 @@ class BigQueryToolSet:
         token: TokenSource,
         project_id: str,
         base_url: str = 'https://bigquery.googleapis.com',
+        max_bytes_billed: int = _DEFAULT_MAX_BYTES_BILLED,
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
+        # ``max_bytes_billed`` is sent as ``maximumBytesBilled`` on every query
+        # job. A query that would bill more fails instead of running. Defaults
+        # to 10 GiB; there is no opt-out, raise the value instead.
         _validate_id(project_id, 'project_id')
+        if type(max_bytes_billed) is not int or max_bytes_billed < 1:
+            raise ValueError('max_bytes_billed must be a positive integer')
+        self._max_bytes_billed = max_bytes_billed
         self.connection = connection
         self._project_id = project_id
         self._client = HttpClient(
@@ -179,10 +172,7 @@ class BigQueryToolSet:
         params: dict[str, Any] = {'maxResults': max_results}
         if all_datasets:
             params['all'] = 'true'
-        if page_token is not None:
-            params['pageToken'] = page_token
-        if filter is not None:
-            params['filter'] = filter
+        params.update(without_none({'pageToken': page_token, 'filter': filter}))
         payload: dict[str, Any] = self._client.get(
             f'/bigquery/v2/projects/{self._project_id}/datasets',
             params=params,
@@ -214,7 +204,7 @@ class BigQueryToolSet:
         """
         _validate_id(dataset_id, 'dataset_id')
         return self._client.get(
-            f'/bigquery/v2/projects/{self._project_id}/datasets/{dataset_id}',
+            f'/bigquery/v2/projects/{self._project_id}/datasets/{segment(dataset_id)}',
         ).json()
 
     # MARK: - Tables
@@ -248,7 +238,7 @@ class BigQueryToolSet:
         if page_token is not None:
             params['pageToken'] = page_token
         payload: dict[str, Any] = self._client.get(
-            f'/bigquery/v2/projects/{self._project_id}/datasets/{dataset_id}/tables',
+            f'/bigquery/v2/projects/{self._project_id}/datasets/{segment(dataset_id)}/tables',
             params=params,
         ).json()
         if not include_metadata:
@@ -278,7 +268,7 @@ class BigQueryToolSet:
         _validate_id(dataset_id, 'dataset_id')
         _validate_id(table_id, 'table_id')
         return self._client.get(
-            f'/bigquery/v2/projects/{self._project_id}/datasets/{dataset_id}/tables/{table_id}',
+            f'/bigquery/v2/projects/{self._project_id}/datasets/{segment(dataset_id)}/tables/{segment(table_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -304,16 +294,15 @@ class BigQueryToolSet:
         _validate_id(table_id, 'table_id')
         if max_results < 1:
             raise ValueError('max_results must be at least 1')
-        params: dict[str, Any] = {'maxResults': max_results}
-        if start_index is not None:
-            params['startIndex'] = start_index
-        if page_token is not None:
-            params['pageToken'] = page_token
+        params: dict[str, Any] = {
+            'maxResults': max_results,
+            **without_none({'startIndex': start_index, 'pageToken': page_token}),
+        }
         if selected_fields is not None:
             params['selectedFields'] = ','.join(selected_fields)
         return self._client.get(
             f'/bigquery/v2/projects/{self._project_id}'
-            f'/datasets/{dataset_id}/tables/{table_id}/data',
+            f'/datasets/{segment(dataset_id)}/tables/{segment(table_id)}/data',
             params=params,
         ).json()
 
@@ -339,6 +328,10 @@ class BigQueryToolSet:
         ``jobReference.jobId`` is the handle you would pass to
         :meth:`get_query_results` for paging or :meth:`cancel_job`.
 
+        Every query carries ``maximumBytesBilled`` from the connector's
+        ``max_bytes_billed`` (default 10 GiB). A query that would bill more
+        fails instead of running; raise the cap in the constructor.
+
         Args:
             sql: ``SELECT``/``WITH``/``EXPLAIN`` statement. Compound
                 statements and mutation keywords are rejected.
@@ -356,7 +349,7 @@ class BigQueryToolSet:
             parameters: Optional list of BigQuery
                 ``queryParameters`` entries for parameterized SQL.
         """
-        _validate_read_only_sql(sql)
+        _validate_read_only_sql(sql, ignore_string_literals=True)
         if max_results < 1:
             raise ValueError('max_results must be at least 1')
         body: dict[str, Any] = {
@@ -364,6 +357,7 @@ class BigQueryToolSet:
             'useLegacySql': use_legacy_sql,
             'timeoutMs': timeout_ms,
             'maxResults': max_results,
+            'maximumBytesBilled': str(self._max_bytes_billed),
         }
         if location is not None:
             body['location'] = location
@@ -397,13 +391,10 @@ class BigQueryToolSet:
         params: dict[str, Any] = {
             'maxResults': max_results,
             'timeoutMs': timeout_ms,
+            **without_none({'location': location, 'pageToken': page_token}),
         }
-        if location is not None:
-            params['location'] = location
-        if page_token is not None:
-            params['pageToken'] = page_token
         return self._client.get(
-            f'/bigquery/v2/projects/{self._project_id}/queries/{job_id}',
+            f'/bigquery/v2/projects/{self._project_id}/queries/{segment(job_id)}',
             params=params,
         ).json()
 
@@ -426,7 +417,7 @@ class BigQueryToolSet:
         if location is not None:
             params['location'] = location
         return self._client.get(
-            f'/bigquery/v2/projects/{self._project_id}/jobs/{job_id}',
+            f'/bigquery/v2/projects/{self._project_id}/jobs/{segment(job_id)}',
             params=params or None,
         ).json()
 
@@ -477,7 +468,7 @@ class BigQueryToolSet:
         if location is not None:
             params['location'] = location
         return self._client.post(
-            f'/bigquery/v2/projects/{self._project_id}/jobs/{job_id}/cancel',
+            f'/bigquery/v2/projects/{self._project_id}/jobs/{segment(job_id)}/cancel',
             params=params or None,
         ).json()
 
@@ -505,7 +496,7 @@ class BigQueryToolSet:
         if page_token is not None:
             params['pageToken'] = page_token
         return self._client.get(
-            f'/bigquery/v2/projects/{self._project_id}/datasets/{dataset_id}/routines',
+            f'/bigquery/v2/projects/{self._project_id}/datasets/{segment(dataset_id)}/routines',
             params=params,
         ).json()
 
@@ -530,6 +521,6 @@ class BigQueryToolSet:
         if page_token is not None:
             params['pageToken'] = page_token
         return self._client.get(
-            f'/bigquery/v2/projects/{self._project_id}/datasets/{dataset_id}/models',
+            f'/bigquery/v2/projects/{self._project_id}/datasets/{segment(dataset_id)}/models',
             params=params,
         ).json()

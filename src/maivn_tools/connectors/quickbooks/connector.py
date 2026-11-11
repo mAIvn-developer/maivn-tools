@@ -13,20 +13,22 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._summaries import format_amount
+from ...runtime._paths import segment
+from ...runtime._payloads import require
 
 # MARK: - Helpers
 
 
-def _format_amount(amount: object, currency: object) -> str:
-    """Format a QBO amount (float) as ``"12.34 USD"``."""
-    if amount is None:
-        return ''
+def _is_zero_balance(balance: object) -> bool:
+    """Return True when balance is a number equal to zero (a missing or
+    non-numeric balance is not 'paid')."""
+    if balance is None:
+        return False
     try:
-        amount_float = float(cast('Any', amount))
+        return float(cast('Any', balance) or 0) == 0.0
     except (TypeError, ValueError):
-        return ''
-    code = str(currency or '').upper()
-    return f'{amount_float:.2f} {code}'.strip()
+        return False
 
 
 def _query_rows(payload: object, entity: str) -> list[Any]:
@@ -87,10 +89,9 @@ class QuickBooksToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token or not realm_id:
-            raise ValueError('access_token and realm_id are required')
+        require(access_token=access_token, realm_id=realm_id)
         self.connection = connection
-        self._realm_id = realm_id
+        self._realm_id = segment(realm_id)
         self._minor_version = minor_version
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -138,7 +139,7 @@ class QuickBooksToolSet:
         if not entity or not entity_id:
             raise ValueError('entity and entity_id must be non-empty')
         return self._client.get(
-            self._path(f'/{entity.lower()}/{entity_id}'),
+            self._path(f'/{segment(entity.lower())}/{segment(entity_id)}'),
             params=self._params(),
         ).json()
 
@@ -148,7 +149,7 @@ class QuickBooksToolSet:
         if not entity or not payload:
             raise ValueError('entity and payload must be non-empty')
         return self._client.post(
-            self._path(f'/{entity.lower()}'),
+            self._path(f'/{segment(entity.lower())}'),
             params=self._params(),
             json=payload,
         ).json()
@@ -163,7 +164,7 @@ class QuickBooksToolSet:
         if not entity or not payload.get('Id') or not payload.get('SyncToken'):
             raise ValueError('entity and payload Id+SyncToken are required')
         return self._client.post(
-            self._path(f'/{entity.lower()}'),
+            self._path(f'/{segment(entity.lower())}'),
             params=self._params({'operation': 'update'}),
             json=payload,
         ).json()
@@ -177,7 +178,7 @@ class QuickBooksToolSet:
         if not entity or not payload.get('Id') or not payload.get('SyncToken'):
             raise ValueError('entity and payload Id+SyncToken are required')
         return self._client.post(
-            self._path(f'/{entity.lower()}'),
+            self._path(f'/{segment(entity.lower())}'),
             params=self._params({'operation': 'delete'}),
             json=payload,
         ).json()
@@ -222,7 +223,7 @@ class QuickBooksToolSet:
                 'company': customer.get('CompanyName', ''),
                 'email': email.get('Address', ''),
                 'phone': phone.get('FreeFormNumber', ''),
-                'balance': _format_amount(customer.get('Balance'), currency),
+                'balance': format_amount(customer.get('Balance'), currency),
                 'active': bool(customer.get('Active', True)),
             }
             if include_ids:
@@ -262,13 +263,13 @@ class QuickBooksToolSet:
             )
             currency = _entity_currency(invoice)
             balance: object = invoice.get('Balance')
-            paid = balance is not None and float(cast('Any', balance) or 0) == 0.0
+            paid = _is_zero_balance(balance)
             summary: dict[str, Any] = {
                 'invoice_ref': f'invoice_{index}',
                 'doc_number': invoice.get('DocNumber', ''),
                 'customer_name': customer_ref.get('name', ''),
-                'total': _format_amount(invoice.get('TotalAmt'), currency),
-                'balance': _format_amount(balance, currency),
+                'total': format_amount(invoice.get('TotalAmt'), currency),
+                'balance': format_amount(balance, currency),
                 'txn_date': invoice.get('TxnDate'),
                 'due_date': invoice.get('DueDate'),
                 'status': 'paid' if paid else 'open',
@@ -308,13 +309,13 @@ class QuickBooksToolSet:
             )
             currency = _entity_currency(bill)
             balance: object = bill.get('Balance')
-            paid = balance is not None and float(cast('Any', balance) or 0) == 0.0
+            paid = _is_zero_balance(balance)
             summary: dict[str, Any] = {
                 'bill_ref': f'bill_{index}',
                 'doc_number': bill.get('DocNumber', ''),
                 'vendor_name': vendor_ref.get('name', ''),
-                'total': _format_amount(bill.get('TotalAmt'), currency),
-                'balance': _format_amount(balance, currency),
+                'total': format_amount(bill.get('TotalAmt'), currency),
+                'balance': format_amount(balance, currency),
                 'txn_date': bill.get('TxnDate'),
                 'due_date': bill.get('DueDate'),
                 'status': 'paid' if paid else 'open',

@@ -14,20 +14,12 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._summaries import format_amount
+from ...runtime._paths import segment
+from ...runtime._ids import resolve_text_id
+from ...runtime._payloads import require
 
 # MARK: - Helpers
-
-
-def _format_amount(amount: Any, currency: Any) -> str:
-    """Format a Recurly numeric amount as ``"12.34 USD"``."""
-    if amount is None:
-        return ''
-    try:
-        amount_float = float(amount)
-    except (TypeError, ValueError):
-        return ''
-    code = str(currency or '').upper()
-    return f'{amount_float:.2f} {code}'.strip()
 
 
 def _extract_cursor(next_value: Any) -> str | None:
@@ -52,36 +44,9 @@ def _extract_cursor(next_value: Any) -> str | None:
     return next_value
 
 
-def _coerce_id(
-    candidate: Any,
-    *,
-    keys: tuple[str, ...] = ('id',),
-) -> str:
+def _coerce_id(candidate: Any, *, keys: tuple[str, ...] = ('id',)) -> str:
     """Resolve a raw Recurly ID from a dict/string/list."""
-    if isinstance(candidate, str) and candidate:
-        return candidate
-    if isinstance(candidate, dict):
-        candidate_dict = cast('dict[str, Any]', candidate)
-        for key in keys:
-            value: Any = candidate_dict.get(key)
-            if isinstance(value, str) and value:
-                return value
-        for nested in candidate_dict.values():
-            nested_value: Any = nested
-            if isinstance(nested_value, dict | list | tuple):
-                try:
-                    return _coerce_id(nested_value, keys=keys)
-                except ValueError:
-                    continue
-    if isinstance(candidate, list | tuple):
-        candidate_seq = cast('list[Any] | tuple[Any, ...]', candidate)
-        for item in candidate_seq:
-            item_value: Any = item
-            try:
-                return _coerce_id(item_value, keys=keys)
-            except ValueError:
-                continue
-    raise ValueError('could not resolve a Recurly ID from the given input')
+    return resolve_text_id(candidate, keys=keys, provider='Recurly')
 
 
 # MARK: - Tool set
@@ -117,8 +82,7 @@ class RecurlyToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -193,7 +157,7 @@ class RecurlyToolSet:
         """Return one Recurly account (use ``code-<code>`` for the account code)."""
         if not account_id:
             raise ValueError('account_id must be a non-empty string')
-        return cast('dict[str, Any]', self._client.get(f'/accounts/{account_id}').json())
+        return cast('dict[str, Any]', self._client.get(f'/accounts/{segment(account_id)}').json())
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_account(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -214,7 +178,8 @@ class RecurlyToolSet:
         if not payload:
             raise ValueError('payload must be non-empty')
         return cast(
-            'dict[str, Any]', self._client.put(f'/accounts/{resolved}', json=payload).json()
+            'dict[str, Any]',
+            self._client.put(f'/accounts/{segment(resolved)}', json=payload).json(),
         )
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -260,7 +225,7 @@ class RecurlyToolSet:
                 'plan_name': plan.get('name', ''),
                 'state': sub.get('state', ''),
                 'quantity': sub.get('quantity'),
-                'unit_amount': _format_amount(sub.get('unit_amount'), currency),
+                'unit_amount': format_amount(sub.get('unit_amount'), currency),
                 'currency': str(currency).upper(),
                 'current_period_started_at': sub.get('current_period_started_at'),
                 'current_period_ends_at': sub.get('current_period_ends_at'),
@@ -295,7 +260,7 @@ class RecurlyToolSet:
         return cast(
             'dict[str, Any]',
             self._client.put(
-                f'/subscriptions/{resolved}/cancel',
+                f'/subscriptions/{segment(resolved)}/cancel',
             ).json(),
         )
 
@@ -309,7 +274,7 @@ class RecurlyToolSet:
         return cast(
             'dict[str, Any]',
             self._client.put(
-                f'/subscriptions/{resolved}/reactivate',
+                f'/subscriptions/{segment(resolved)}/reactivate',
             ).json(),
         )
 
@@ -347,8 +312,8 @@ class RecurlyToolSet:
                 'invoice_ref': f'invoice_{index}',
                 'number': invoice.get('number', ''),
                 'state': invoice.get('state', ''),
-                'total': _format_amount(invoice.get('total'), currency),
-                'balance': _format_amount(invoice.get('balance'), currency),
+                'total': format_amount(invoice.get('total'), currency),
+                'balance': format_amount(invoice.get('balance'), currency),
                 'currency': str(currency).upper(),
                 'created_at': invoice.get('created_at'),
                 'due_at': invoice.get('due_at'),
@@ -401,7 +366,7 @@ class RecurlyToolSet:
                 'transaction_ref': f'transaction_{index}',
                 'type': txn.get('type', ''),
                 'status': txn.get('status', ''),
-                'amount': _format_amount(txn.get('amount'), currency),
+                'amount': format_amount(txn.get('amount'), currency),
                 'currency': str(currency).upper(),
                 'collected_at': txn.get('collected_at'),
                 'account_code': account.get('code', ''),

@@ -14,6 +14,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
 
@@ -76,8 +78,7 @@ class QdrantToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not base_url:
-            raise ValueError('base_url is required')
+        require(base_url=base_url)
         self.connection = connection
         auth = ApiKeyAuth(api_key, header='api-key') if api_key else NoAuth()
         self._client = HttpClient(
@@ -139,7 +140,7 @@ class QdrantToolSet:
         resolved = _coerce_collection_name(name)
         if not resolved:
             raise ValueError('name is required')
-        return self._client.get(f'/collections/{resolved}').json()
+        return self._client.get(f'/collections/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_collection(
@@ -167,7 +168,7 @@ class QdrantToolSet:
         }
         if hnsw_config is not None:
             body['hnsw_config'] = hnsw_config
-        return self._client.put(f'/collections/{name}', json=body).json()
+        return self._client.put(f'/collections/{segment(name)}', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_collection(self, name: Any) -> dict[str, Any]:
@@ -180,7 +181,7 @@ class QdrantToolSet:
         resolved = _coerce_collection_name(name)
         if not resolved:
             raise ValueError('name is required')
-        return self._client.delete(f'/collections/{resolved}').json()
+        return self._client.delete(f'/collections/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def upsert_points(
@@ -195,10 +196,9 @@ class QdrantToolSet:
         Each point is ``{"id": <int|str>, "vector": [<float>, ...],
         "payload": {...}}``. ``wait=True`` blocks until indexed.
         """
-        if not collection or not points:
-            raise ValueError('collection and points are required')
+        require(collection=collection, points=points)
         return self._client.put(
-            f'/collections/{collection}/points',
+            f'/collections/{segment(collection)}/points',
             params={'wait': str(wait).lower()},
             json={'points': points},
         ).json()
@@ -224,21 +224,19 @@ class QdrantToolSet:
         chunk identifier the agent needs to fetch back via
         :meth:`retrieve_points`.
         """
-        if not collection or not vector:
-            raise ValueError('collection and vector are required')
+        require(collection=collection, vector=vector)
         body: dict[str, Any] = {
             'vector': vector,
             'limit': limit,
             'with_payload': with_payload,
             'with_vector': with_vector,
+            **without_none(
+                {'filter': filter, 'score_threshold': score_threshold, 'offset': offset}
+            ),
         }
-        if filter is not None:
-            body['filter'] = filter
-        if score_threshold is not None:
-            body['score_threshold'] = score_threshold
-        if offset is not None:
-            body['offset'] = offset
-        return self._client.post(f'/collections/{collection}/points/search', json=body).json()
+        return self._client.post(
+            f'/collections/{segment(collection)}/points/search', json=body
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def retrieve_points(
@@ -254,10 +252,9 @@ class QdrantToolSet:
         Hydrate document records returned by :meth:`search` (use their
         ``id`` field).
         """
-        if not collection or not ids:
-            raise ValueError('collection and ids are required')
+        require(collection=collection, ids=ids)
         return self._client.post(
-            f'/collections/{collection}/points',
+            f'/collections/{segment(collection)}/points',
             json={
                 'ids': ids,
                 'with_payload': with_payload,
@@ -281,14 +278,15 @@ class QdrantToolSet:
         ``next_page_offset`` from the prior response as ``offset`` to
         continue.
         """
-        if not collection:
-            raise ValueError('collection is required')
-        body: dict[str, Any] = {'limit': limit, 'with_payload': with_payload}
-        if offset is not None:
-            body['offset'] = offset
-        if filter is not None:
-            body['filter'] = filter
-        return self._client.post(f'/collections/{collection}/points/scroll', json=body).json()
+        require(collection=collection)
+        body: dict[str, Any] = {
+            'limit': limit,
+            'with_payload': with_payload,
+            **without_none({'offset': offset, 'filter': filter}),
+        }
+        return self._client.post(
+            f'/collections/{segment(collection)}/points/scroll', json=body
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_points(
@@ -304,17 +302,12 @@ class QdrantToolSet:
         Destructive and not reversible. Provide either ``ids`` or
         ``filter``. Confirm with the user before any bulk deletion.
         """
-        if not collection:
-            raise ValueError('collection is required')
+        require(collection=collection)
         if not ids and not filter:
             raise ValueError('Provide ids or filter')
-        body: dict[str, Any] = {}
-        if ids is not None:
-            body['points'] = ids
-        if filter is not None:
-            body['filter'] = filter
+        body: dict[str, Any] = without_none({'points': ids, 'filter': filter})
         return self._client.post(
-            f'/collections/{collection}/points/delete',
+            f'/collections/{segment(collection)}/points/delete',
             params={'wait': str(wait).lower()},
             json=body,
         ).json()
@@ -333,9 +326,8 @@ class QdrantToolSet:
         ``field_schema`` is the field type (e.g. ``"keyword"``,
         ``"integer"``, ``"float"``, ``"geo"``).
         """
-        if not collection or not field_name or not field_schema:
-            raise ValueError('collection, field_name, and field_schema are required')
+        require(collection=collection, field_name=field_name, field_schema=field_schema)
         return self._client.put(
-            f'/collections/{collection}/index',
+            f'/collections/{segment(collection)}/index',
             json={'field_name': field_name, 'field_schema': field_schema},
         ).json()

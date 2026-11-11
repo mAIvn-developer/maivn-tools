@@ -14,6 +14,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require
 
 # MARK: Helpers
 
@@ -72,8 +73,7 @@ class TikTokAdsToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -102,8 +102,7 @@ class TikTokAdsToolSet:
         that subsequent tools take as input. Returns ``{"code": ...,
         "message": ..., "data": {"list": [...]}}``.
         """
-        if not app_id or not secret:
-            raise ValueError('app_id and secret are required')
+        require(app_id=app_id, secret=secret)
         return cast(
             'dict[str, Any]',
             self._client.get(
@@ -122,8 +121,7 @@ class TikTokAdsToolSet:
 
         Returns the raw TikTok response with one entry per advertiser ID.
         """
-        if not advertiser_ids:
-            raise ValueError('advertiser_ids is required')
+        require(advertiser_ids=advertiser_ids)
 
         return cast(
             'dict[str, Any]',
@@ -154,8 +152,7 @@ class TikTokAdsToolSet:
         a follow-up tool (e.g. :meth:`update_campaign`,
         :meth:`update_campaign_status`) needs the raw ``campaign_id``.
         """
-        if not advertiser_id:
-            raise ValueError('advertiser_id is required')
+        require(advertiser_id=advertiser_id)
 
         params: dict[str, Any] = {
             'advertiser_id': advertiser_id,
@@ -213,8 +210,9 @@ class TikTokAdsToolSet:
         ``campaign_id``). Confirm the budget mode (daily vs. total) and
         target objective before calling.
         """
-        if not advertiser_id or not campaign_name or not objective_type:
-            raise ValueError('advertiser_id, campaign_name, and objective_type are required')
+        require(
+            advertiser_id=advertiser_id, campaign_name=campaign_name, objective_type=objective_type
+        )
         body: dict[str, Any] = {
             'advertiser_id': advertiser_id,
             'campaign_name': campaign_name,
@@ -272,8 +270,11 @@ class TikTokAdsToolSet:
         accepts raw IDs or campaign dicts (with ``include_ids=True``).
         Confirm with the user before calling, especially for ``DELETE``.
         """
-        if not advertiser_id or not campaign_ids or not operation_status:
-            raise ValueError('advertiser_id, campaign_ids, and operation_status are required')
+        require(
+            advertiser_id=advertiser_id,
+            campaign_ids=campaign_ids,
+            operation_status=operation_status,
+        )
         if operation_status not in {'ENABLE', 'DISABLE', 'DELETE'}:
             raise ValueError('operation_status must be ENABLE/DISABLE/DELETE')
         resolved_ids: list[Any] = []
@@ -313,8 +314,7 @@ class TikTokAdsToolSet:
         ``create_time``, ``modify_time``. Raw IDs are omitted by default;
         set ``include_ids=True`` when needed.
         """
-        if not advertiser_id:
-            raise ValueError('advertiser_id is required')
+        require(advertiser_id=advertiser_id)
 
         params: dict[str, Any] = {
             'advertiser_id': advertiser_id,
@@ -375,8 +375,7 @@ class TikTokAdsToolSet:
         ``modify_time``. Raw IDs are omitted by default; set
         ``include_ids=True`` when needed.
         """
-        if not advertiser_id:
-            raise ValueError('advertiser_id is required')
+        require(advertiser_id=advertiser_id)
 
         params: dict[str, Any] = {
             'advertiser_id': advertiser_id,
@@ -438,19 +437,15 @@ class TikTokAdsToolSet:
         ``dimensions`` and ``metrics`` are lists of field names.
         ``start_date`` / ``end_date`` use ``YYYY-MM-DD``.
         """
-        if (
-            not advertiser_id
-            or not report_type
-            or not data_level
-            or not dimensions
-            or not metrics
-            or not start_date
-            or not end_date
-        ):
-            raise ValueError(
-                'advertiser_id, report_type, data_level, dimensions, '
-                'metrics, start_date, and end_date are required'
-            )
+        require(
+            advertiser_id=advertiser_id,
+            report_type=report_type,
+            data_level=data_level,
+            dimensions=dimensions,
+            metrics=metrics,
+            start_date=start_date,
+            end_date=end_date,
+        )
 
         return cast(
             'dict[str, Any]',
@@ -486,8 +481,7 @@ class TikTokAdsToolSet:
         ``create_time``, ``calculate_type``. Raw IDs are omitted by
         default; set ``include_ids=True`` when needed.
         """
-        if not advertiser_id:
-            raise ValueError('advertiser_id is required')
+        require(advertiser_id=advertiser_id)
         payload: dict[str, Any] = cast(
             'dict[str, Any]',
             self._client.get(

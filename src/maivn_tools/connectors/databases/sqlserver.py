@@ -12,6 +12,8 @@ from typing import Any, Protocol, cast
 
 from maivn import tool_output, toolify, toolset
 
+from .._sql import check_read_only_sql, is_plain_identifier
+from .._rows import paginate_summary, row_as_tuple
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from .output_schemas import (
@@ -29,11 +31,14 @@ from .output_schemas import (
 # MARK: Constants
 
 _FORBIDDEN_KEYWORDS = re.compile(
-    r'\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|merge|exec|execute)\b',
+    # SELECT ... INTO creates a table; the rowset functions reach other servers or files.
+    r'\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|merge|exec|execute'
+    r'|into|openrowset|opendatasource|openquery|xp_\w+)\b',
     re.IGNORECASE,
 )
 
 # Smaller defaults keep agent context windows tidy. Callers can override.
+_READ_STATEMENTS = frozenset({'select', 'with'})
 _DEFAULT_LIST_LIMIT = 25
 _DEFAULT_SAMPLE_LIMIT = 5
 _DEFAULT_QUERY_LIMIT = 100
@@ -64,38 +69,13 @@ SQLServerConnectionFactory = Callable[[], SQLServerConnection]
 # MARK: Helpers
 
 
-def _is_safe_identifier(name: str) -> bool:
-    """Allow only plain SQL identifiers (no brackets/dots/whitespace).
-
-    ``sample_table``/``count_rows`` interpolate ``schema``/``name`` into
-    bracket-quoted identifiers; an embedded ``]`` could break out and inject
-    SQL. Restrict to the same strict shape the sqlite connector enforces;
-    exotic identifiers can go through ``run_query`` with proper quoting.
-    """
-    return bool(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name))
-
-
 def _validate_read_only_sql(sql: object) -> None:
-    if not isinstance(sql, str) or not sql.strip():
-        raise ValueError('sql must be a non-empty string')
-    stripped = sql.strip().rstrip(';')
-    if ';' in stripped:
-        raise ValueError('Compound statements are not allowed')
-    first_word = stripped.split(None, 1)[0].lower()
-    if first_word not in {'select', 'with'}:
-        raise ValueError('Only SELECT and WITH statements are allowed')
-    if _FORBIDDEN_KEYWORDS.search(stripped):
-        raise ValueError('Query contains a forbidden mutation keyword')
-
-
-def _row_as_tuple(row: Any) -> tuple[Any, ...]:
-    if isinstance(row, tuple):
-        return cast('tuple[Any, ...]', row)
-    if isinstance(row, list):
-        return tuple(cast('list[Any]', row))
-    if isinstance(row, dict):
-        return tuple(cast('dict[Any, Any]', row).values())
-    return tuple(row)
+    check_read_only_sql(
+        sql,
+        forbidden=_FORBIDDEN_KEYWORDS,
+        statements=_READ_STATEMENTS,
+        statements_message='Only SELECT and WITH statements are allowed',
+    )
 
 
 def _run_select(
@@ -118,7 +98,7 @@ def _run_select(
         rows_slice = fetched[:row_limit]
         columns = [desc[0] for desc in cur.description] if cur.description else []
         rows = (
-            [dict(zip(columns, _row_as_tuple(row), strict=False)) for row in rows_slice]
+            [dict(zip(columns, row_as_tuple(row), strict=False)) for row in rows_slice]
             if columns
             else []
         )
@@ -127,28 +107,6 @@ def _run_select(
         'rows': rows,
         'row_count': len(rows),
         'truncated': truncated,
-    }
-
-
-def _paginate_summary(
-    rows: list[dict[str, Any]],
-    *,
-    key: str,
-    ref_prefix: str,
-    max_results: int,
-) -> dict[str, Any]:
-    """Wrap a row list into the standard summary envelope."""
-    total = len(rows)
-    slice_ = rows[:max_results]
-    summaries: list[dict[str, Any]] = []
-    for index, row in enumerate(slice_, start=1):
-        summary: dict[str, Any] = {f'{ref_prefix}_ref': f'{ref_prefix}_{index}', **row}
-        summaries.append(summary)
-    return {
-        key: summaries,
-        'returned': len(summaries),
-        'total': total,
-        'truncated': total > len(summaries),
     }
 
 
@@ -245,7 +203,7 @@ class SQLServerToolSet:
             None,
             self._row_limit,
         )['rows']
-        return _paginate_summary(
+        return paginate_summary(
             rows, key='databases', ref_prefix='database', max_results=max_results
         )
 
@@ -271,7 +229,7 @@ class SQLServerToolSet:
             None,
             self._row_limit,
         )['rows']
-        return _paginate_summary(rows, key='schemas', ref_prefix='schema', max_results=max_results)
+        return paginate_summary(rows, key='schemas', ref_prefix='schema', max_results=max_results)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(SQLSERVER_LIST_TABLES_OUTPUT)
@@ -301,7 +259,7 @@ class SQLServerToolSet:
         )['rows']
         for row in rows:
             row['schema'] = schema
-        return _paginate_summary(rows, key='tables', ref_prefix='table', max_results=max_results)
+        return paginate_summary(rows, key='tables', ref_prefix='table', max_results=max_results)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(SQLSERVER_DESCRIBE_TABLE_OUTPUT)
@@ -372,7 +330,7 @@ class SQLServerToolSet:
         )['rows']
         for row in rows:
             row['schema'] = schema
-        return _paginate_summary(rows, key='views', ref_prefix='view', max_results=max_results)
+        return paginate_summary(rows, key='views', ref_prefix='view', max_results=max_results)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(SQLSERVER_SERVER_VERSION_OUTPUT)
@@ -406,7 +364,7 @@ class SQLServerToolSet:
         """
         if limit < 1 or limit > self._row_limit:
             raise ValueError(f'limit must be between 1 and {self._row_limit}')
-        if not _is_safe_identifier(schema) or not _is_safe_identifier(name):
+        if not is_plain_identifier(schema) or not is_plain_identifier(name):
             raise ValueError(f'Invalid table reference: {schema!r}.{name!r}')
         return self.run_query(
             f'SELECT TOP {int(limit)} * FROM [{schema}].[{name}]',
@@ -420,7 +378,7 @@ class SQLServerToolSet:
 
         Returns ``{"schema", "name", "row_count"}``.
         """
-        if not _is_safe_identifier(schema) or not _is_safe_identifier(name):
+        if not is_plain_identifier(schema) or not is_plain_identifier(name):
             raise ValueError(f'Invalid table reference: {schema!r}.{name!r}')
         rows = _run_select(
             self._open(),

@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 from maivn import toolify, toolset
 
@@ -11,25 +11,23 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import text_id_from
+from ...runtime._paths import segment
 from ..google_workspace._shared import TokenSource, make_bearer_auth
+from ...runtime._payloads import without_none
 
 # MARK: Helpers
 
 
 def _extract_pres_id(candidate: Any) -> str:
     """Pull a Google Slides ``presentationId`` out of a raw string or dict."""
-    if isinstance(candidate, str):
-        if not candidate:
-            raise ValueError('presentation_id must be a non-empty string')
-        return candidate
-    if isinstance(candidate, dict):
-        mapping = cast('dict[str, object]', candidate)
-        for key in ('presentation_id', 'presentationId', 'file_id', 'id'):
-            value = mapping.get(key)
-            if isinstance(value, str) and value:
-                return value
-        raise ValueError('dict candidate has no presentation id')
-    raise ValueError('presentation_id must be a string or a presentation dict')
+    return text_id_from(
+        candidate,
+        ('presentation_id', 'presentationId', 'file_id', 'id'),
+        'presentation_id must be a string or a presentation dict',
+        empty='presentation_id must be a non-empty string',
+        missing='dict candidate has no presentation id',
+    )
 
 
 # MARK: ToolSet
@@ -91,7 +89,7 @@ class GoogleSlidesToolSet:
         ``masters[*]``, ``layouts[*]``.
         """
         presentation_id = _extract_pres_id(presentation_id)
-        return self._client.get(f'/v1/presentations/{presentation_id}').json()
+        return self._client.get(f'/v1/presentations/{segment(presentation_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_page(self, presentation_id: Any, page_object_id: str) -> dict[str, Any]:
@@ -105,7 +103,7 @@ class GoogleSlidesToolSet:
         if not page_object_id:
             raise ValueError('page_object_id must be non-empty')
         return self._client.get(
-            f'/v1/presentations/{presentation_id}/pages/{page_object_id}',
+            f'/v1/presentations/{segment(presentation_id)}/pages/{segment(page_object_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -130,13 +128,14 @@ class GoogleSlidesToolSet:
             raise ValueError('page_object_id must be non-empty')
         if mime_type is not None and mime_type != 'PNG':
             raise ValueError("mime_type must be 'PNG' (the only valid ThumbnailMimeType)")
-        params: dict[str, Any] = {}
-        if thumbnail_size is not None:
-            params['thumbnailProperties.thumbnailSize'] = thumbnail_size
-        if mime_type is not None:
-            params['thumbnailProperties.mimeType'] = mime_type
+        params: dict[str, Any] = without_none(
+            {
+                'thumbnailProperties.thumbnailSize': thumbnail_size,
+                'thumbnailProperties.mimeType': mime_type,
+            }
+        )
         return self._client.get(
-            f'/v1/presentations/{presentation_id}/pages/{page_object_id}/thumbnail',
+            f'/v1/presentations/{segment(presentation_id)}/pages/{segment(page_object_id)}/thumbnail',
             params=params or None,
         ).json()
 
@@ -168,7 +167,7 @@ class GoogleSlidesToolSet:
         if not requests:
             raise ValueError('requests must be non-empty')
         return self._client.post(
-            f'/v1/presentations/{presentation_id}:batchUpdate',
+            f'/v1/presentations/{segment(presentation_id)}:batchUpdate',
             json={'requests': requests},
         ).json()
 

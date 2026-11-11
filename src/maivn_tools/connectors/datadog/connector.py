@@ -13,6 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._urls import require_hostname
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -134,8 +137,8 @@ class DatadogToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
+        require_hostname(site, name='site')
         self.connection = connection
         # Log ingestion lives on a separate intake host from the rest of the
         # API surface (search/metrics/monitors/events/dashboards on api.{site}).
@@ -176,8 +179,7 @@ class DatadogToolSet:
         ``include_ids=True`` only if a downstream tool needs them. Set
         ``include_metadata=False`` to return the raw provider payload.
         """
-        if not query or not from_time or not to_time:
-            raise ValueError('query, from_time, and to_time are required')
+        require(query=query, from_time=from_time, to_time=to_time)
         if limit < 1 or limit > 1000:
             raise ValueError('limit must be between 1 and 1000')
         if include_metadata:
@@ -263,8 +265,7 @@ class DatadogToolSet:
         ``to_time`` are Unix epoch seconds; ``query`` uses the Datadog query
         DSL (e.g. ``avg:system.cpu.user{*}``).
         """
-        if not query or not from_time or not to_time:
-            raise ValueError('query, from_time, and to_time are required')
+        require(query=query, from_time=from_time, to_time=to_time)
         return self._client.get(
             '/api/v1/query',
             params={'from': from_time, 'to': to_time, 'query': query},
@@ -356,7 +357,7 @@ class DatadogToolSet:
         valid candidate is used).
         """
         mid = _coerce_monitor_id(monitor_id)
-        return self._client.get(f'/api/v1/monitor/{mid}').json()
+        return self._client.get(f'/api/v1/monitor/{segment(mid)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_monitor(
@@ -375,18 +376,14 @@ class DatadogToolSet:
         ``list_monitors`` first to verify the monitor does not already
         exist with the same name.
         """
-        if not type or not query or not name or not message:
-            raise ValueError('type, query, name, and message are required')
+        require(type=type, query=query, name=name, message=message)
         body: dict[str, Any] = {
             'type': type,
             'query': query,
             'name': name,
             'message': message,
+            **without_none({'tags': tags, 'options': options}),
         }
-        if tags is not None:
-            body['tags'] = tags
-        if options is not None:
-            body['options'] = options
         return self._client.post('/api/v1/monitor', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -397,7 +394,7 @@ class DatadogToolSet:
         accepts an int, a monitor dict, or a list of monitor dicts.
         """
         mid = _coerce_monitor_id(monitor_id)
-        return self._client.delete(f'/api/v1/monitor/{mid}').json()
+        return self._client.delete(f'/api/v1/monitor/{segment(mid)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def mute_monitor(
@@ -413,12 +410,8 @@ class DatadogToolSet:
         optional Unix-epoch second when the mute should auto-lift.
         """
         mid = _coerce_monitor_id(monitor_id)
-        body: dict[str, Any] = {}
-        if scope is not None:
-            body['scope'] = scope
-        if end is not None:
-            body['end'] = end
-        return self._client.post(f'/api/v1/monitor/{mid}/mute', json=body or None).json()
+        body: dict[str, Any] = without_none({'scope': scope, 'end': end})
+        return self._client.post(f'/api/v1/monitor/{segment(mid)}/mute', json=body or None).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def post_event(
@@ -438,15 +431,12 @@ class DatadogToolSet:
         event categories; the v2 events API is GA only for change/alert
         categories.
         """
-        if not title or not text:
-            raise ValueError('title and text are required')
-        body: dict[str, Any] = {'title': title, 'text': text}
-        if priority is not None:
-            body['priority'] = priority
-        if tags is not None:
-            body['tags'] = tags
-        if alert_type is not None:
-            body['alert_type'] = alert_type
+        require(title=title, text=text)
+        body: dict[str, Any] = {
+            'title': title,
+            'text': text,
+            **without_none({'priority': priority, 'tags': tags, 'alert_type': alert_type}),
+        }
         return self._client.post('/api/v1/events', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -493,6 +483,5 @@ class DatadogToolSet:
         Use ``list_dashboards(include_ids=True)`` to discover dashboard
         IDs.
         """
-        if not dashboard_id:
-            raise ValueError('dashboard_id is required')
-        return self._client.get(f'/api/v1/dashboard/{dashboard_id}').json()
+        require(dashboard_id=dashboard_id)
+        return self._client.get(f'/api/v1/dashboard/{segment(dashboard_id)}').json()

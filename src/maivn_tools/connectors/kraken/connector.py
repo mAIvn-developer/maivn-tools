@@ -1,8 +1,10 @@
 """Kraken Spot REST API connector.
 
-Private endpoints require an API key + signed nonce. This connector
-takes an :class:`AuthStrategy` so callers can plug in their own signer.
-Public market-data endpoints work without authentication.
+Private endpoints require an API key and a signed, always-increasing
+nonce. Given ``api_key`` and ``api_secret``, this connector signs them
+itself (``API-Key`` and ``API-Sign`` headers); a caller can still pass
+its own :class:`AuthStrategy`. Public market-data endpoints are not
+signed.
 
 Order tools place real orders against the authenticated Kraken
 account and are marked destructive. Kraken has no separate sandbox
@@ -13,6 +15,11 @@ without submitting it.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import threading
+import time
 import urllib.parse
 from typing import Any, cast
 
@@ -23,6 +30,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require, without_none
 
 
 def _form_body(params: dict[str, Any]) -> bytes:
@@ -35,6 +43,33 @@ def _form_body(params: dict[str, Any]) -> bytes:
     an empty body, breaking both the body contract and the signing recipe.
     """
     return urllib.parse.urlencode(params, doseq=True).encode('utf-8')
+
+
+class _KrakenSigner(AuthStrategy):
+    """Sign private requests: ``API-Sign`` over the exact form body sent."""
+
+    mode = AuthMode.API_KEY
+
+    def __init__(self, api_key: str, api_secret: str) -> None:
+        self._api_key = api_key
+        self._secret = base64.b64decode(api_secret, validate=True)
+
+    def apply(self, request: dict[str, Any]) -> dict[str, Any]:
+        body = request.get('data')
+        if not isinstance(body, bytes):
+            return request
+        nonce = dict(urllib.parse.parse_qsl(body.decode('utf-8'))).get('nonce')
+        if nonce is None:
+            return request
+        path = urllib.parse.urlsplit(str(request.get('url', ''))).path
+        # HMAC-SHA512(decoded secret, URI path + SHA256(nonce + POST body)).
+        digest = hashlib.sha256(nonce.encode('utf-8') + body).digest()
+        signature = hmac.new(self._secret, path.encode('utf-8') + digest, hashlib.sha512)
+        headers = dict(request.get('headers') or {})
+        headers['API-Key'] = self._api_key
+        headers['API-Sign'] = base64.b64encode(signature.digest()).decode('ascii')
+        request['headers'] = headers
+        return request
 
 
 def _select_id_from_value(
@@ -70,7 +105,18 @@ def _select_id_from_value(
 
 @toolset(prefix='kraken')
 class KrakenToolSet:
-    """A connector for Kraken Spot REST."""
+    """A connector for Kraken Spot REST.
+
+    Args:
+        api_key: Kraken API key (sent as ``API-Key`` on private calls).
+        api_secret: Kraken private key (base64), used to sign private
+            calls. Give both or neither.
+        auth: Optional custom :class:`AuthStrategy`; takes precedence over
+            ``api_key``/``api_secret``.
+
+    Each instance sends its own always-increasing millisecond nonce, so one
+    API key should be used by one instance at a time.
+    """
 
     metadata = ProviderMetadata(
         name='kraken',
@@ -87,15 +133,23 @@ class KrakenToolSet:
     def __init__(
         self,
         *,
+        api_key: str | None = None,
+        api_secret: str | None = None,
         auth: AuthStrategy | None = None,
         base_url: str = 'https://api.kraken.com',
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
+        if bool(api_key) != bool(api_secret):
+            raise ValueError('api_key and api_secret are both required to sign')
         self.connection = connection
+        self._nonce_lock = threading.Lock()
+        self._last_nonce = 0
+        if auth is None:
+            auth = _KrakenSigner(api_key, api_secret) if api_key and api_secret else NoAuth()
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
-            auth=auth or NoAuth(),
+            auth=auth,
             transport=transport,
             default_headers={'Accept': 'application/json'},
         )
@@ -103,6 +157,12 @@ class KrakenToolSet:
     @property
     def client(self) -> HttpClient:
         return self._client
+
+    def _nonce(self) -> str:
+        """Return a millisecond nonce above every earlier one (Kraken refuses a repeat)."""
+        with self._nonce_lock:
+            self._last_nonce = max(round(time.time() * 1000), self._last_nonce + 1)
+            return str(self._last_nonce)
 
     # MARK: - Public
 
@@ -209,12 +269,11 @@ class KrakenToolSet:
     def get_balance(self) -> dict[str, Any]:
         """Return account balances (one per asset).
 
-        Returns ``{"result": {"<asset>": "<amount string>"}}``. Requires
-        a signed nonce — use a callable :class:`AuthStrategy`.
+        Returns ``{"result": {"<asset>": "<amount string>"}}``. Signed.
         """
         return self._client.post(
             '/0/private/Balance',
-            data=_form_body({'nonce': '0'}),
+            data=_form_body({'nonce': self._nonce()}),
             headers={'Content-Type': 'application/x-www-form-urlencoded'},
         ).json()
 
@@ -239,7 +298,7 @@ class KrakenToolSet:
         """
         payload: dict[str, Any] = self._client.post(
             '/0/private/OpenOrders',
-            data=_form_body({'nonce': '0'}),
+            data=_form_body({'nonce': self._nonce()}),
             headers={'Content-Type': 'application/x-www-form-urlencoded'},
         ).json()
         if raw:
@@ -290,13 +349,10 @@ class KrakenToolSet:
         "count": N}}``. ``start``/``end`` are unix timestamps; ``ofs``
         is a pagination offset.
         """
-        params: dict[str, Any] = {'nonce': '0'}
-        if start is not None:
-            params['start'] = start
-        if end is not None:
-            params['end'] = end
-        if ofs is not None:
-            params['ofs'] = ofs
+        params: dict[str, Any] = {
+            'nonce': self._nonce(),
+            **without_none({'start': start, 'end': end, 'ofs': ofs}),
+        }
         return self._client.post(
             '/0/private/ClosedOrders',
             data=_form_body(params),
@@ -324,19 +380,15 @@ class KrakenToolSet:
         (recommended for testing). Returns Kraken's ack with ``descr``
         and ``txid`` (when placed).
         """
-        if not pair or not type or not ordertype or not volume:
-            raise ValueError('pair, type, ordertype, and volume are required')
+        require(pair=pair, type=type, ordertype=ordertype, volume=volume)
         params: dict[str, Any] = {
-            'nonce': '0',
+            'nonce': self._nonce(),
             'pair': pair,
             'type': type,
             'ordertype': ordertype,
             'volume': volume,
+            **without_none({'price': price, 'leverage': leverage}),
         }
-        if price is not None:
-            params['price'] = price
-        if leverage is not None:
-            params['leverage'] = leverage
         if validate:
             params['validate'] = 'true'
         return self._client.post(
@@ -358,7 +410,7 @@ class KrakenToolSet:
             raise ValueError('txid must be a non-empty string or order dict with txid')
         return self._client.post(
             '/0/private/CancelOrder',
-            data=_form_body({'nonce': '0', 'txid': resolved}),
+            data=_form_body({'nonce': self._nonce(), 'txid': resolved}),
             headers={'Content-Type': 'application/x-www-form-urlencoded'},
         ).json()
 
@@ -370,7 +422,7 @@ class KrakenToolSet:
         """
         return self._client.post(
             '/0/private/Ledgers',
-            data=_form_body({'nonce': '0'}),
+            data=_form_body({'nonce': self._nonce()}),
             headers={'Content-Type': 'application/x-www-form-urlencoded'},
         ).json()
 
@@ -382,6 +434,6 @@ class KrakenToolSet:
         """
         return self._client.post(
             '/0/private/TradesHistory',
-            data=_form_body({'nonce': '0'}),
+            data=_form_body({'nonce': self._nonce()}),
             headers={'Content-Type': 'application/x-www-form-urlencoded'},
         ).json()

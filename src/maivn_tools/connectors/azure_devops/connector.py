@@ -37,6 +37,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpResponse, HttpTransport
+from ...runtime._summaries import short_sha
 from .output_schemas import (
     LIST_BRANCHES_OUTPUT,
     LIST_BUILDS_OUTPUT,
@@ -45,9 +46,10 @@ from .output_schemas import (
     LIST_PULL_REQUESTS_OUTPUT,
     LIST_REPOSITORIES_OUTPUT,
 )
+from ...runtime._payloads import require
+from ...runtime._paths import segment
 
 _API_VERSION = '7.1'
-_SHA_DISPLAY_LEN = 7
 # Azure DevOps returns the forward-paging cursor on this response header and
 # accepts it back as a ``continuationToken`` query parameter.
 _CONTINUATION_HEADER = 'x-ms-continuationtoken'
@@ -72,6 +74,11 @@ class _PATAuth(AuthStrategy):
 
     def describe(self) -> dict[str, Any]:
         return {'mode': self.mode.value, 'scheme': 'pat'}
+
+
+def _pointer_token(name: str) -> str:
+    """Return ``name`` as one JSON Pointer token (RFC 6901: ``~`` -> ``~0``, ``/`` -> ``~1``)."""
+    return name.replace('~', '~0').replace('/', '~1')
 
 
 @toolset(prefix='ado')
@@ -121,15 +128,13 @@ class AzureDevOpsToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not organization:
-            raise ValueError('organization is required')
-        if not pat:
-            raise ValueError('pat is required')
+        require(organization=organization)
+        require(pat=pat)
         self.connection = connection
         self._api_version = api_version
-        self._organization = organization
+        self._organization = segment(organization)
         self._client = HttpClient(
-            base_url=f'https://dev.azure.com/{organization}',
+            base_url=f'https://dev.azure.com/{self._organization}',
             auth=_PATAuth(pat),
             transport=transport,
             default_headers={'Accept': 'application/json'},
@@ -190,12 +195,6 @@ class AzureDevOpsToolSet:
         raise ValueError('repository must be a non-empty string or repository dict')
 
     # MARK: - Summary helpers
-
-    @staticmethod
-    def _short_sha(sha: Any) -> str:
-        if isinstance(sha, str) and sha:
-            return sha[:_SHA_DISPLAY_LEN]
-        return ''
 
     @staticmethod
     def _user_display(user: Any) -> str:
@@ -297,7 +296,7 @@ class AzureDevOpsToolSet:
         summary: dict[str, Any] = {
             'branch_ref': f'branch_{index}',
             'name': name,
-            'short_sha': cls._short_sha(sha),
+            'short_sha': short_sha(sha),
             'creator': cls._user_display(ref.get('creator')),
         }
         if include_ids:
@@ -349,7 +348,7 @@ class AzureDevOpsToolSet:
             'status': build.get('status', ''),
             'result': build.get('result'),
             'source_branch': (build.get('sourceBranch') or '').replace('refs/heads/', ''),
-            'short_sha': cls._short_sha(build.get('sourceVersion')),
+            'short_sha': short_sha(build.get('sourceVersion')),
             'definition': definition_dict.get('name', '') if definition_dict is not None else '',
             'queue_time': build.get('queueTime', ''),
             'start_time': build.get('startTime', ''),
@@ -426,7 +425,7 @@ class AzureDevOpsToolSet:
         """
         name = self._resolve_project(project)
         return self._client.get(
-            f'/_apis/projects/{name}',
+            f'/_apis/projects/{segment(name)}',
             params=self._params(),
         ).json()
 
@@ -453,7 +452,7 @@ class AzureDevOpsToolSet:
         """
         name = self._resolve_project(project)
         response = self._client.get(
-            f'/{name}/_apis/git/repositories',
+            f'/{segment(name)}/_apis/git/repositories',
             params=self._params(),
         )
         raw: Any = response.json()
@@ -487,7 +486,7 @@ class AzureDevOpsToolSet:
         proj = self._resolve_project(project)
         repo = self._resolve_repository(repository)
         return self._client.get(
-            f'/{proj}/_apis/git/repositories/{repo}',
+            f'/{segment(proj)}/_apis/git/repositories/{segment(repo)}',
             params=self._params(),
         ).json()
 
@@ -525,7 +524,7 @@ class AzureDevOpsToolSet:
                 raise ValueError('invalid status')
             params['searchCriteria.status'] = status
         response = self._client.get(
-            f'/{proj}/_apis/git/repositories/{repo}/pullrequests',
+            f'/{segment(proj)}/_apis/git/repositories/{segment(repo)}/pullrequests',
             params=params,
         )
         raw: Any = response.json()
@@ -579,7 +578,7 @@ class AzureDevOpsToolSet:
         if reviewers is not None:
             payload['reviewers'] = [{'id': r} for r in reviewers]
         return self._client.post(
-            f'/{proj}/_apis/git/repositories/{repo}/pullrequests',
+            f'/{segment(proj)}/_apis/git/repositories/{segment(repo)}/pullrequests',
             params=self._params(),
             json=payload,
         ).json()
@@ -619,7 +618,7 @@ class AzureDevOpsToolSet:
             },
         }
         return self._client.patch(
-            f'/{proj}/_apis/git/repositories/{repo}/pullrequests/{pid}',
+            f'/{segment(proj)}/_apis/git/repositories/{segment(repo)}/pullrequests/{segment(pid)}',
             params=self._params(),
             json=payload,
         ).json()
@@ -646,7 +645,7 @@ class AzureDevOpsToolSet:
         proj = self._resolve_project(project)
         repo = self._resolve_repository(repository)
         response = self._client.get(
-            f'/{proj}/_apis/git/repositories/{repo}/refs',
+            f'/{segment(proj)}/_apis/git/repositories/{segment(repo)}/refs',
             params=self._params(
                 filter='heads/',
                 continuationToken=continuation_token,
@@ -692,7 +691,7 @@ class AzureDevOpsToolSet:
         if version is not None:
             params['versionDescriptor.version'] = version
         return self._client.get(
-            f'/{proj}/_apis/git/repositories/{repo}/items',
+            f'/{segment(proj)}/_apis/git/repositories/{segment(repo)}/items',
             params=params,
         ).json()
 
@@ -709,7 +708,7 @@ class AzureDevOpsToolSet:
         if expand is not None:
             params['$expand'] = expand
         return self._client.get(
-            f'/_apis/wit/workitems/{work_item_id}',
+            f'/_apis/wit/workitems/{segment(work_item_id)}',
             params=params,
         ).json()
 
@@ -725,7 +724,7 @@ class AzureDevOpsToolSet:
         if not query:
             raise ValueError('project and query must be non-empty')
         return self._client.post(
-            f'/{proj}/_apis/wit/wiql',
+            f'/{segment(proj)}/_apis/wit/wiql',
             params=self._params(),
             json={'query': query},
         ).json()
@@ -756,10 +755,12 @@ class AzureDevOpsToolSet:
             ops.append({'op': 'add', 'path': '/fields/System.Description', 'value': description})
         if extra_fields:
             for field, value in extra_fields.items():
-                ops.append({'op': 'add', 'path': f'/fields/{field}', 'value': value})
+                ops.append(
+                    {'op': 'add', 'path': f'/fields/{_pointer_token(field)}', 'value': value}
+                )
 
         return self._client.post(
-            f'/{proj}/_apis/wit/workitems/${type}',
+            f'/{segment(proj)}/_apis/wit/workitems/${segment(type)}',
             params=self._params(),
             data=_dumps(ops).encode('utf-8'),
             headers={'Content-Type': 'application/json-patch+json'},
@@ -779,11 +780,12 @@ class AzureDevOpsToolSet:
         if not fields:
             raise ValueError('fields must be a non-empty dict')
         ops = [
-            {'op': 'add', 'path': f'/fields/{key}', 'value': value} for key, value in fields.items()
+            {'op': 'add', 'path': f'/fields/{_pointer_token(key)}', 'value': value}
+            for key, value in fields.items()
         ]
 
         return self._client.patch(
-            f'/_apis/wit/workitems/{work_item_id}',
+            f'/_apis/wit/workitems/{segment(work_item_id)}',
             params=self._params(),
             data=_dumps(ops).encode('utf-8'),
             headers={'Content-Type': 'application/json-patch+json'},
@@ -798,7 +800,7 @@ class AzureDevOpsToolSet:
         """
         params = self._params(destroy='true' if destroy else None)
         self._client.delete(
-            f'/_apis/wit/workitems/{work_item_id}',
+            f'/_apis/wit/workitems/{segment(work_item_id)}',
             params=params,
         )
         return {'id': work_item_id, 'deleted': True, 'destroyed': destroy}
@@ -826,7 +828,7 @@ class AzureDevOpsToolSet:
         """
         proj = self._resolve_project(project)
         response = self._client.get(
-            f'/{proj}/_apis/pipelines',
+            f'/{segment(proj)}/_apis/pipelines',
             params=self._params(continuationToken=continuation_token),
         )
         raw: Any = response.json()
@@ -873,7 +875,7 @@ class AzureDevOpsToolSet:
                 k: {'value': v, 'isSecret': False} for k, v in variables.items()
             }
         return self._client.post(
-            f'/{proj}/_apis/pipelines/{pipeline_id}/runs',
+            f'/{segment(proj)}/_apis/pipelines/{segment(pipeline_id)}/runs',
             params=self._params(),
             json=payload,
         ).json()
@@ -906,7 +908,7 @@ class AzureDevOpsToolSet:
         if definitions is not None:
             params['definitions'] = ','.join(str(d) for d in definitions)
         response = self._client.get(
-            f'/{proj}/_apis/build/builds',
+            f'/{segment(proj)}/_apis/build/builds',
             params=params,
         )
         raw: Any = response.json()

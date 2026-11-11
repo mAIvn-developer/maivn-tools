@@ -11,8 +11,11 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import extract_calendar_id
+from ...runtime._paths import segment
 from ._shared import TokenSource, make_bearer_auth
 from .output_schemas import LIST_CALENDARS_OUTPUT, LIST_EVENTS_OUTPUT
+from ...runtime._payloads import without_none
 
 CALENDAR_API_URL = 'https://www.googleapis.com/calendar/v3'
 _DEFAULT_EVENT_LIST_MAX = 25
@@ -134,8 +137,8 @@ class GoogleCalendarToolSet:
         :meth:`list_calendars` (with ``include_ids=True``), or the
         literal ``"primary"``.
         """
-        resolved = _extract_calendar_id(calendar_id)
-        return self._client.get(f'/calendars/{resolved}').json()
+        resolved = extract_calendar_id(calendar_id)
+        return self._client.get(f'/calendars/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_EVENTS_OUTPUT)
@@ -166,23 +169,22 @@ class GoogleCalendarToolSet:
         """
         if max_results < 1 or max_results > 2500:
             raise ValueError('max_results must be between 1 and 2500')
-        resolved = _extract_calendar_id(calendar_id)
+        resolved = extract_calendar_id(calendar_id)
         params: dict[str, Any] = {
             'maxResults': max_results,
             'singleEvents': str(single_events).lower(),
+            **without_none(
+                {
+                    'orderBy': order_by,
+                    'timeMin': time_min,
+                    'timeMax': time_max,
+                    'q': q,
+                    'pageToken': page_token,
+                }
+            ),
         }
-        if order_by is not None:
-            params['orderBy'] = order_by
-        if time_min is not None:
-            params['timeMin'] = time_min
-        if time_max is not None:
-            params['timeMax'] = time_max
-        if q is not None:
-            params['q'] = q
-        if page_token is not None:
-            params['pageToken'] = page_token
         payload: dict[str, Any] = self._client.get(
-            f'/calendars/{resolved}/events', params=params
+            f'/calendars/{segment(resolved)}/events', params=params
         ).json()
         if not include_metadata:
             return payload
@@ -197,8 +199,10 @@ class GoogleCalendarToolSet:
         accepts a raw ID, calendar dict, or ``"primary"``.
         """
         resolved_event = _extract_event_id(event_id)
-        resolved_calendar = _extract_calendar_id(calendar_id)
-        return self._client.get(f'/calendars/{resolved_calendar}/events/{resolved_event}').json()
+        resolved_calendar = extract_calendar_id(calendar_id)
+        return self._client.get(
+            f'/calendars/{segment(resolved_calendar)}/events/{segment(resolved_event)}'
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_event(
@@ -222,23 +226,20 @@ class GoogleCalendarToolSet:
         """
         if not summary:
             raise ValueError('summary must be a non-empty string')
-        resolved_calendar = _extract_calendar_id(calendar_id)
+        resolved_calendar = extract_calendar_id(calendar_id)
         payload: dict[str, Any] = {
             'summary': summary,
             'start': start,
             'end': end,
+            **without_none(
+                {'description': description, 'location': location, 'attendees': attendees}
+            ),
         }
-        if description is not None:
-            payload['description'] = description
-        if location is not None:
-            payload['location'] = location
-        if attendees is not None:
-            payload['attendees'] = attendees
         params: dict[str, Any] | None = None
         if send_updates is not None:
             params = {'sendUpdates': send_updates}
         return self._client.post(
-            f'/calendars/{resolved_calendar}/events',
+            f'/calendars/{segment(resolved_calendar)}/events',
             params=params,
             json=payload,
         ).json()
@@ -260,12 +261,12 @@ class GoogleCalendarToolSet:
         if not patch:
             raise ValueError('patch must be a non-empty dict')
         resolved_event = _extract_event_id(event_id)
-        resolved_calendar = _extract_calendar_id(calendar_id)
+        resolved_calendar = extract_calendar_id(calendar_id)
         params: dict[str, Any] | None = None
         if send_updates is not None:
             params = {'sendUpdates': send_updates}
         return self._client.patch(
-            f'/calendars/{resolved_calendar}/events/{resolved_event}',
+            f'/calendars/{segment(resolved_calendar)}/events/{segment(resolved_event)}',
             params=params,
             json=patch,
         ).json()
@@ -284,12 +285,12 @@ class GoogleCalendarToolSet:
         confirm with the user first.
         """
         resolved_event = _extract_event_id(event_id)
-        resolved_calendar = _extract_calendar_id(calendar_id)
+        resolved_calendar = extract_calendar_id(calendar_id)
         params: dict[str, Any] | None = None
         if send_updates is not None:
             params = {'sendUpdates': send_updates}
         response = self._client.delete(
-            f'/calendars/{resolved_calendar}/events/{resolved_event}',
+            f'/calendars/{segment(resolved_calendar)}/events/{segment(resolved_event)}',
             params=params,
         )
         return {'deleted': True, 'status': response.status}
@@ -317,16 +318,13 @@ class GoogleCalendarToolSet:
         if max_results < 1 or max_results > 2500:
             raise ValueError('max_results must be between 1 and 2500')
         resolved_event = _extract_event_id(event_id)
-        resolved_calendar = _extract_calendar_id(calendar_id)
-        params: dict[str, Any] = {'maxResults': max_results}
-        if time_min is not None:
-            params['timeMin'] = time_min
-        if time_max is not None:
-            params['timeMax'] = time_max
-        if page_token is not None:
-            params['pageToken'] = page_token
+        resolved_calendar = extract_calendar_id(calendar_id)
+        params: dict[str, Any] = {
+            'maxResults': max_results,
+            **without_none({'timeMin': time_min, 'timeMax': time_max, 'pageToken': page_token}),
+        }
         payload: dict[str, Any] = self._client.get(
-            f'/calendars/{resolved_calendar}/events/{resolved_event}/instances',
+            f'/calendars/{segment(resolved_calendar)}/events/{segment(resolved_event)}/instances',
             params=params,
         ).json()
         if not include_metadata:
@@ -348,12 +346,12 @@ class GoogleCalendarToolSet:
         """
         if not text:
             raise ValueError('text must be a non-empty string')
-        resolved_calendar = _extract_calendar_id(calendar_id)
+        resolved_calendar = extract_calendar_id(calendar_id)
         params: dict[str, Any] = {'text': text}
         if send_updates is not None:
             params['sendUpdates'] = send_updates
         return self._client.post(
-            f'/calendars/{resolved_calendar}/events/quickAdd',
+            f'/calendars/{segment(resolved_calendar)}/events/quickAdd',
             params=params,
         ).json()
 
@@ -372,13 +370,13 @@ class GoogleCalendarToolSet:
         ``"primary"``. ``event_id`` accepts a raw ID or an event dict.
         """
         resolved_event = _extract_event_id(event_id)
-        resolved_calendar = _extract_calendar_id(calendar_id)
-        resolved_destination = _extract_calendar_id(destination_calendar_id)
+        resolved_calendar = extract_calendar_id(calendar_id)
+        resolved_destination = extract_calendar_id(destination_calendar_id)
         params: dict[str, Any] = {'destination': resolved_destination}
         if send_updates is not None:
             params['sendUpdates'] = send_updates
         return self._client.post(
-            f'/calendars/{resolved_calendar}/events/{resolved_event}/move',
+            f'/calendars/{segment(resolved_calendar)}/events/{segment(resolved_event)}/move',
             params=params,
         ).json()
 
@@ -405,9 +403,9 @@ class GoogleCalendarToolSet:
         if not attendee_email:
             raise ValueError('attendee_email must be non-empty')
         resolved_event = _extract_event_id(event_id)
-        resolved_calendar = _extract_calendar_id(calendar_id)
+        resolved_calendar = extract_calendar_id(calendar_id)
         existing: dict[str, Any] = self._client.get(
-            f'/calendars/{resolved_calendar}/events/{resolved_event}'
+            f'/calendars/{segment(resolved_calendar)}/events/{segment(resolved_event)}'
         ).json()
         attendees: list[Any] = list(existing.get('attendees') or [])
         updated = False
@@ -445,13 +443,12 @@ class GoogleCalendarToolSet:
         """
         if not summary:
             raise ValueError('summary must be a non-empty string')
-        payload: dict[str, Any] = {'summary': summary}
-        if description is not None:
-            payload['description'] = description
-        if time_zone is not None:
-            payload['timeZone'] = time_zone
-        if location is not None:
-            payload['location'] = location
+        payload: dict[str, Any] = {
+            'summary': summary,
+            **without_none(
+                {'description': description, 'timeZone': time_zone, 'location': location}
+            ),
+        }
         return self._client.post('/calendars', json=payload).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -466,8 +463,8 @@ class GoogleCalendarToolSet:
         """
         if not patch:
             raise ValueError('patch must contain at least one field')
-        resolved = _extract_calendar_id(calendar_id)
-        return self._client.patch(f'/calendars/{resolved}', json=patch).json()
+        resolved = extract_calendar_id(calendar_id)
+        return self._client.patch(f'/calendars/{segment(resolved)}', json=patch).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_calendar(self, calendar_id: Any) -> dict[str, Any]:
@@ -476,10 +473,10 @@ class GoogleCalendarToolSet:
         Destructive — confirm with the user first. Refuses to delete the
         primary calendar.
         """
-        resolved = _extract_calendar_id(calendar_id)
+        resolved = extract_calendar_id(calendar_id)
         if resolved == 'primary':
             raise ValueError('Refusing to delete the primary calendar')
-        self._client.delete(f'/calendars/{resolved}')
+        self._client.delete(f'/calendars/{segment(resolved)}')
         return {'id': resolved, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -488,8 +485,8 @@ class GoogleCalendarToolSet:
 
         Destructive in effect — confirm with the user first.
         """
-        resolved = _extract_calendar_id(calendar_id)
-        self._client.post(f'/calendars/{resolved}/clear')
+        resolved = extract_calendar_id(calendar_id)
+        self._client.post(f'/calendars/{segment(resolved)}/clear')
         return {'id': resolved, 'cleared': True}
 
     # MARK: - ACL
@@ -497,8 +494,8 @@ class GoogleCalendarToolSet:
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_acl(self, calendar_id: Any = 'primary') -> dict[str, Any]:
         """List access-control rules for a calendar."""
-        resolved = _extract_calendar_id(calendar_id)
-        return self._client.get(f'/calendars/{resolved}/acl').json()
+        resolved = extract_calendar_id(calendar_id)
+        return self._client.get(f'/calendars/{segment(resolved)}/acl').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_acl_rule(
@@ -515,7 +512,7 @@ class GoogleCalendarToolSet:
             raise ValueError('scope_type must be one of: default, user, group, domain')
         if role not in {'none', 'freeBusyReader', 'reader', 'writer', 'owner'}:
             raise ValueError('role must be one of: none, freeBusyReader, reader, writer, owner')
-        resolved = _extract_calendar_id(calendar_id)
+        resolved = extract_calendar_id(calendar_id)
         scope: dict[str, Any] = {'type': scope_type}
         if scope_value is not None:
             scope['value'] = scope_value
@@ -524,7 +521,7 @@ class GoogleCalendarToolSet:
         if send_notifications is not None:
             params = {'sendNotifications': str(send_notifications).lower()}
         return self._client.post(
-            f'/calendars/{resolved}/acl',
+            f'/calendars/{segment(resolved)}/acl',
             params=params,
             json=payload,
         ).json()
@@ -537,8 +534,8 @@ class GoogleCalendarToolSet:
         """
         if not rule_id:
             raise ValueError('rule_id must be a non-empty string')
-        resolved = _extract_calendar_id(calendar_id)
-        self._client.delete(f'/calendars/{resolved}/acl/{rule_id}')
+        resolved = extract_calendar_id(calendar_id)
+        self._client.delete(f'/calendars/{segment(resolved)}/acl/{segment(rule_id)}')
         return {'id': rule_id, 'deleted': True}
 
     # MARK: - Settings & colors
@@ -569,7 +566,7 @@ class GoogleCalendarToolSet:
         """
         if not calendars:
             raise ValueError('calendars must contain at least one calendar id')
-        resolved_calendars = [_extract_calendar_id(c) for c in calendars]
+        resolved_calendars = [extract_calendar_id(c) for c in calendars]
         payload: dict[str, Any] = {
             'timeMin': time_min,
             'timeMax': time_max,
@@ -602,22 +599,6 @@ def _extract_event_id(candidate: Any) -> str:
                 continue
         raise ValueError('no valid event id found in list')
     raise ValueError('event_id must be a string, dict, or list with an id')
-
-
-def _extract_calendar_id(candidate: Any) -> str:
-    """Extract a Google calendar ID from a string or a calendar dict."""
-    if isinstance(candidate, str):
-        if not candidate:
-            raise ValueError('calendar_id must be a non-empty string')
-        return candidate
-    if isinstance(candidate, dict):
-        calendar_dict = cast('dict[str, Any]', candidate)
-        for key in ('calendar_id', 'id'):
-            value: Any = calendar_dict.get(key)
-            if isinstance(value, str) and value:
-                return value
-        raise ValueError("calendar dict must contain a non-empty 'calendar_id' or 'id'")
-    raise ValueError('calendar_id must be a string or dict with an id')
 
 
 def _event_summary(

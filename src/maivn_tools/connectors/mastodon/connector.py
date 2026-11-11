@@ -13,11 +13,13 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     HASHTAG_TIMELINE_OUTPUT,
     HOME_TIMELINE_OUTPUT,
     PUBLIC_TIMELINE_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='mastodon')
@@ -60,15 +62,15 @@ class MastodonToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
-        if not instance_url:
-            raise ValueError('instance_url is required')
+        require(access_token=access_token)
+        require(instance_url=instance_url)
         self.connection = connection
         self._client = HttpClient(
             base_url=instance_url.rstrip('/'),
             auth=BearerTokenAuth(access_token),
             transport=transport,
+            # Mastodon documents Idempotency-Key for posting statuses.
+            idempotency_header='Idempotency-Key',
             default_headers={
                 'Accept': 'application/json',
                 'Content-Type': 'application/json',
@@ -144,9 +146,8 @@ class MastodonToolSet:
 
         Returns the raw Mastodon account resource.
         """
-        if not account_id:
-            raise ValueError('account_id is required')
-        return self._client.get(f'/api/v1/accounts/{account_id}').json()
+        require(account_id=account_id)
+        return self._client.get(f'/api/v1/accounts/{segment(account_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def lookup_account(self, acct: str) -> dict[str, Any]:
@@ -155,8 +156,7 @@ class MastodonToolSet:
         Returns the raw Mastodon account resource — useful for resolving
         a handle to its numeric ``id`` (needed for follow/unfollow).
         """
-        if not acct:
-            raise ValueError('acct is required')
+        require(acct=acct)
         return self._client.get('/api/v1/accounts/lookup', params={'acct': acct}).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -179,11 +179,10 @@ class MastodonToolSet:
         omitted unless ``include_ids=True``. Set ``include_metadata=False``
         for the raw Mastodon response.
         """
-        params: dict[str, Any] = {'limit': limit}
-        if max_id is not None:
-            params['max_id'] = max_id
-        if since_id is not None:
-            params['since_id'] = since_id
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'max_id': max_id, 'since_id': since_id}),
+        }
         payload = self._client.get('/api/v1/timelines/home', params=params).json()
         return self._summarize_statuses(payload, include_metadata, include_ids)
 
@@ -231,12 +230,13 @@ class MastodonToolSet:
         Same return shape as ``home_timeline`` — compact ``status_ref``
         summaries by default.
         """
-        if not hashtag:
-            raise ValueError('hashtag is required')
+        require(hashtag=hashtag)
         params: dict[str, Any] = {'limit': limit}
         if max_id is not None:
             params['max_id'] = max_id
-        payload = self._client.get(f'/api/v1/timelines/tag/{hashtag}', params=params).json()
+        payload = self._client.get(
+            f'/api/v1/timelines/tag/{segment(hashtag)}', params=params
+        ).json()
         return self._summarize_statuses(payload, include_metadata, include_ids)
 
     def _summarize_statuses(
@@ -271,9 +271,8 @@ class MastodonToolSet:
 
         Returns the raw Mastodon status resource.
         """
-        if not status_id:
-            raise ValueError('status_id is required')
-        return self._client.get(f'/api/v1/statuses/{status_id}').json()
+        require(status_id=status_id)
+        return self._client.get(f'/api/v1/statuses/{segment(status_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def post_status(
@@ -302,15 +301,15 @@ class MastodonToolSet:
             'status': status,
             'visibility': visibility,
             'sensitive': sensitive,
+            **without_none(
+                {
+                    'in_reply_to_id': in_reply_to_id,
+                    'media_ids': media_ids,
+                    'spoiler_text': spoiler_text,
+                    'language': language,
+                }
+            ),
         }
-        if in_reply_to_id is not None:
-            body['in_reply_to_id'] = in_reply_to_id
-        if media_ids is not None:
-            body['media_ids'] = media_ids
-        if spoiler_text is not None:
-            body['spoiler_text'] = spoiler_text
-        if language is not None:
-            body['language'] = language
         headers = {'Idempotency-Key': idempotency_key} if idempotency_key else None
         return self._client.post('/api/v1/statuses', json=body, headers=headers).json()
 
@@ -323,7 +322,7 @@ class MastodonToolSet:
         Destructive and not reversible — confirm with the user.
         """
         status_id = self._select_status_id(status)
-        return self._client.delete(f'/api/v1/statuses/{status_id}').json()
+        return self._client.delete(f'/api/v1/statuses/{segment(status_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def favourite_status(self, status: str | dict[str, Any]) -> dict[str, Any]:
@@ -332,7 +331,7 @@ class MastodonToolSet:
         Accepts a raw ``status_id`` or a status dict from a timeline.
         """
         status_id = self._select_status_id(status)
-        return self._client.post(f'/api/v1/statuses/{status_id}/favourite').json()
+        return self._client.post(f'/api/v1/statuses/{segment(status_id)}/favourite').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def reblog_status(
@@ -347,7 +346,7 @@ class MastodonToolSet:
         """
         status_id = self._select_status_id(status)
         return self._client.post(
-            f'/api/v1/statuses/{status_id}/reblog',
+            f'/api/v1/statuses/{segment(status_id)}/reblog',
             json={'visibility': visibility},
         ).json()
 
@@ -358,9 +357,8 @@ class MastodonToolSet:
         Use ``lookup_account`` to resolve a ``user@instance`` handle to
         its numeric ID first.
         """
-        if not account_id:
-            raise ValueError('account_id is required')
-        return self._client.post(f'/api/v1/accounts/{account_id}/follow').json()
+        require(account_id=account_id)
+        return self._client.post(f'/api/v1/accounts/{segment(account_id)}/follow').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def unfollow_account(self, account_id: str) -> dict[str, Any]:
@@ -368,9 +366,8 @@ class MastodonToolSet:
 
         Confirm with the user before calling.
         """
-        if not account_id:
-            raise ValueError('account_id is required')
-        return self._client.post(f'/api/v1/accounts/{account_id}/unfollow').json()
+        require(account_id=account_id)
+        return self._client.post(f'/api/v1/accounts/{segment(account_id)}/unfollow').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_notifications(
@@ -384,11 +381,10 @@ class MastodonToolSet:
 
         Returns the raw Mastodon notifications response.
         """
-        params: dict[str, Any] = {'limit': limit}
-        if types is not None:
-            params['types[]'] = types
-        if max_id is not None:
-            params['max_id'] = max_id
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'types[]': types, 'max_id': max_id}),
+        }
         return self._client.get('/api/v1/notifications', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -405,8 +401,7 @@ class MastodonToolSet:
         Returns the raw Mastodon v2 search response. ``type`` is one of
         ``accounts``, ``hashtags``, ``statuses`` (or ``None`` for all).
         """
-        if not query:
-            raise ValueError('query is required')
+        require(query=query)
         if type is not None and type not in {'accounts', 'hashtags', 'statuses'}:
             raise ValueError('type must be accounts/hashtags/statuses')
         params: dict[str, Any] = {

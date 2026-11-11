@@ -649,7 +649,7 @@ def test_bitwarden_uses_sdk_server_contract() -> None:
     Warden-Access-Token header, the /rest/api/1 routes, and the org id in
     the request body (never a Bearer token to api.bitwarden.com)."""
     connector, transport = _bitwarden()
-    for _ in range(5):
+    for _ in range(6):
         transport.enqueue(json_response({'id': 'x'}))
     connector.list_secrets()
     connector.get_secret('s1')
@@ -666,7 +666,7 @@ def test_bitwarden_uses_sdk_server_contract() -> None:
         assert req.headers['Warden-Access-Token'] == 't'
         assert 'Authorization' not in req.headers
 
-    list_req, get_req, create_req, update_req, delete_req = reqs
+    list_req, get_req, create_req, read_req, update_req, delete_req = reqs
     assert list_req.method == 'GET'
     assert list_req.url.endswith('/rest/api/1/secrets')
     assert list_req.json_body == {'organizationId': 'org'}
@@ -684,6 +684,8 @@ def test_bitwarden_uses_sdk_server_contract() -> None:
         'organizationId': 'org',
     }
 
+    # A partial update reads the secret first and resends the fields not given (U06-D28).
+    assert (read_req.method, read_req.json_body) == ('GET', {'id': 's1'})
     assert update_req.method == 'PUT'
     assert update_req.url.endswith('/rest/api/1/secret')
     assert update_req.json_body == {

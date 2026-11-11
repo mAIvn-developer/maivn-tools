@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_EMPLOYEES_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='bamboohr')
@@ -46,11 +48,10 @@ class BambooHRToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not subdomain or not api_key:
-            raise ValueError('subdomain and api_key are required')
+        require(subdomain=subdomain, api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
-            base_url=f'https://api.bamboohr.com/api/gateway.php/{subdomain}',
+            base_url=f'https://api.bamboohr.com/api/gateway.php/{segment(subdomain)}',
             auth=BasicAuth(api_key, 'x'),
             transport=transport,
             default_headers={
@@ -177,10 +178,10 @@ class BambooHRToolSet:
         and should not appear in final answers. ``fields`` is the list of
         field names (e.g. ``["firstName", "lastName", "jobTitle"]``).
         """
-        if not employee_id or not fields:
-            raise ValueError('employee_id and fields are required')
+        require(employee_id=employee_id, fields=fields)
+        resolved = self._select_employee_id(employee_id)
         return self._client.get(
-            f'/v1/employees/{employee_id}',
+            f'/v1/employees/{segment(resolved)}',
             params={'fields': ','.join(fields)},
         ).json()
 
@@ -212,7 +213,7 @@ class BambooHRToolSet:
         resolved = self._select_employee_id(employee_id)
         if not fields:
             raise ValueError('fields must be non-empty')
-        return self._client.post(f'/v1/employees/{resolved}', json=fields).json()
+        return self._client.post(f'/v1/employees/{segment(resolved)}', json=fields).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_who_is_out(
@@ -226,11 +227,7 @@ class BambooHRToolSet:
         ``start``/``end`` are ``YYYY-MM-DD``. Returns the list of
         approved time-off entries overlapping the range.
         """
-        params: dict[str, Any] = {}
-        if start is not None:
-            params['start'] = start
-        if end is not None:
-            params['end'] = end
+        params: dict[str, Any] = without_none({'start': start, 'end': end})
         return self._client.get('/v1/time_off/whos_out/', params=params or None).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -248,17 +245,15 @@ class BambooHRToolSet:
         Filter by ``status`` (``approved``/``denied``/``superceded``/
         ``requested``), ``employee_id``, and a date range.
         """
-        params: dict[str, Any] = {}
-        if action is not None:
-            params['action'] = action
-        if employee_id is not None:
-            params['employeeId'] = employee_id
-        if start is not None:
-            params['start'] = start
-        if end is not None:
-            params['end'] = end
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = without_none(
+            {
+                'action': action,
+                'employeeId': employee_id,
+                'start': start,
+                'end': end,
+                'status': status,
+            }
+        )
         return self._client.get('/v1/time_off/requests/', params=params or None).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -277,10 +272,9 @@ class BambooHRToolSet:
         ``start``/``end`` are ``YYYY-MM-DD``. Confirm with the user before
         calling.
         """
-        if not employee_id or not time_off_type_id or not start or not end:
-            raise ValueError('employee_id, time_off_type_id, start, and end are required')
+        require(employee_id=employee_id, time_off_type_id=time_off_type_id, start=start, end=end)
         return self._client.put(
-            f'/v1/employees/{employee_id}/time_off/request',
+            f'/v1/employees/{segment(employee_id)}/time_off/request',
             json={
                 'timeOffTypeId': time_off_type_id,
                 'start': start,
@@ -304,11 +298,10 @@ class BambooHRToolSet:
         ``JSON`` returns parsed rows; other formats return
         ``{"status", "body"}``.
         """
-        if not report_id:
-            raise ValueError('report_id is required')
+        require(report_id=report_id)
         if format not in {'CSV', 'JSON', 'PDF', 'XLS', 'XML'}:
             raise ValueError('invalid format')
-        response = self._client.get(f'/v1/reports/{report_id}', params={'format': format})
+        response = self._client.get(f'/v1/reports/{segment(report_id)}', params={'format': format})
         if format == 'JSON':
             return response.json()
         return {'status': response.status, 'body': response.text()}

@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import path_segments, segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -28,6 +30,11 @@ def _extract_results(payload: Any) -> list[Any]:
         results = cast(dict[str, Any], payload).get('results', [])
         return cast(list[Any], results)
     return []
+
+
+def _next_cursor(payload: Any) -> Any:
+    """Return the next cursor of a paginated payload; a bare list has none."""
+    return cast(dict[str, Any], payload).get('next') if isinstance(payload, dict) else None
 
 
 def _resolve_id(value: Any, *id_keys: str) -> str:
@@ -81,8 +88,7 @@ class ReplicateToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_token:
-            raise ValueError('api_token is required')
+        require(api_token=api_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -140,7 +146,7 @@ class ReplicateToolSet:
                     cast(dict[str, Any], latest).get('id', '') if isinstance(latest, dict) else ''
                 )
             summaries.append(summary)
-        return {'models': summaries, 'next': payload.get('next')}
+        return {'models': summaries, 'next': _next_cursor(payload)}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_model(self, *, owner: str, name: str) -> dict[str, Any]:
@@ -151,7 +157,7 @@ class ReplicateToolSet:
         """
         if not owner or not name:
             raise ValueError('owner and name must be non-empty')
-        return self._client.get(f'/v1/models/{owner}/{name}').json()
+        return self._client.get(f'/v1/models/{segment(owner)}/{segment(name)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_prediction(
@@ -172,14 +178,15 @@ class ReplicateToolSet:
         """
         if not input or (version is None and model is None):
             raise ValueError('input and one of version/model are required')
-        body: dict[str, Any] = {'input': input}
-        if version is not None:
-            body['version'] = version
-        if webhook is not None:
-            body['webhook'] = webhook
-        if stream is not None:
-            body['stream'] = stream
-        path = '/v1/predictions' if version is not None else f'/v1/models/{model}/predictions'
+        body: dict[str, Any] = {
+            'input': input,
+            **without_none({'version': version, 'webhook': webhook, 'stream': stream}),
+        }
+        path = (
+            '/v1/predictions'
+            if version is not None or model is None
+            else f'/v1/models/{path_segments(model)}/predictions'
+        )
         return self._client.post(path, json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -192,7 +199,7 @@ class ReplicateToolSet:
         resolved = _resolve_id(prediction_id, 'prediction_id', 'id')
         if not resolved:
             raise ValueError('prediction_id must be a non-empty string')
-        return self._client.get(f'/v1/predictions/{resolved}').json()
+        return self._client.get(f'/v1/predictions/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def cancel_prediction(self, prediction_id: Any) -> dict[str, Any]:
@@ -205,7 +212,7 @@ class ReplicateToolSet:
         if not resolved:
             raise ValueError('prediction_id must be a non-empty string')
         return self._client.post(
-            f'/v1/predictions/{resolved}/cancel',
+            f'/v1/predictions/{segment(resolved)}/cancel',
             json={},
         ).json()
 
@@ -243,7 +250,7 @@ class ReplicateToolSet:
             if include_ids:
                 summary['prediction_id'] = entry.get('id', '')
             summaries.append(summary)
-        return {'predictions': summaries, 'next': payload.get('next')}
+        return {'predictions': summaries, 'next': _next_cursor(payload)}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_deployments(
@@ -283,7 +290,7 @@ class ReplicateToolSet:
             if include_ids:
                 summary['id'] = entry.get('id', '')
             summaries.append(summary)
-        return {'deployments': summaries, 'next': payload.get('next')}
+        return {'deployments': summaries, 'next': _next_cursor(payload)}
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def predict_deployment(
@@ -302,6 +309,6 @@ class ReplicateToolSet:
         if not owner or not name or not input:
             raise ValueError('owner, name, and input must be non-empty')
         return self._client.post(
-            f'/v1/deployments/{owner}/{name}/predictions',
+            f'/v1/deployments/{segment(owner)}/{segment(name)}/predictions',
             json={'input': input},
         ).json()

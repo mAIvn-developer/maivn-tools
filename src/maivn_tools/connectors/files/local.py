@@ -160,6 +160,8 @@ class LocalFilesToolSet:
         for child in sorted(target.iterdir()):
             if pattern and not fnmatch.fnmatch(child.name, pattern):
                 continue
+            if not self._resolves_inside_root(child):
+                continue
             entries.append(self._describe(child))
             if len(entries) >= max_results:
                 break
@@ -329,9 +331,7 @@ class LocalFilesToolSet:
                 if pattern != '*' and not fnmatch.fnmatch(name, pattern):
                     continue
                 file_path = Path(current) / name
-                try:
-                    self._enforce_root(file_path)
-                except PathOutsideRootError:
+                if not self._resolves_inside_root(file_path):
                     continue
                 entry = self._describe(file_path)
                 results.append(
@@ -501,15 +501,17 @@ class LocalFilesToolSet:
         """
         src = self._safe_path(_extract_local_path(source))
         dst = self._safe_path(_extract_local_path(destination))
+        if self._root in (src, dst):
+            raise ValueError('move_file cannot move the connector root or move onto it')
         if not src.exists():
             raise FileNotFoundError(self._relative_str(src))
         if dst.exists():
             if not overwrite:
                 raise FileExistsError(self._relative_str(dst))
             if dst.is_dir():
-                shutil.rmtree(dst)
-            else:
-                dst.unlink()
+                # Replacing a directory deletes a tree; that is remove_directory's job.
+                raise IsADirectoryError(self._relative_str(dst))
+            dst.unlink()
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dst))
         return {
@@ -592,9 +594,7 @@ class LocalFilesToolSet:
                 if pattern != '*' and not fnmatch.fnmatch(name, pattern):
                     continue
                 file_path = Path(current) / name
-                try:
-                    self._enforce_root(file_path)
-                except PathOutsideRootError:
+                if not self._resolves_inside_root(file_path):
                     continue
                 yield file_path
 
@@ -603,6 +603,17 @@ class LocalFilesToolSet:
         resolved = candidate.resolve(strict=False)
         self._enforce_root(resolved)
         return resolved
+
+    def _resolves_inside_root(self, candidate: Path) -> bool:
+        """Return True when ``candidate``, with every symlink resolved, is under the root.
+
+        A lexical check is not enough: an in-root symlink can point anywhere.
+        """
+        try:
+            candidate.resolve(strict=False).relative_to(self._root)
+        except (OSError, ValueError):
+            return False
+        return True
 
     def _enforce_root(self, candidate: Path) -> None:
         try:

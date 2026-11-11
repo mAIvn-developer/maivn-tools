@@ -13,6 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import coerce_string_id
+from ...runtime._payloads import require, without_none
+from ...runtime._paths import segment
 
 # MARK: Constants
 
@@ -20,24 +23,6 @@ _SUMMARY_MAX = 25
 
 
 # MARK: Helpers
-
-
-def _coerce_id(candidate: Any, *, field: str) -> str:
-    """Accept a string ID, a resource dict, or a list of such."""
-    if isinstance(candidate, str):
-        if not candidate:
-            raise ValueError(f'{field} is required')
-        return candidate
-    if isinstance(candidate, dict):
-        candidate_dict = cast('dict[str, Any]', candidate)
-        for key in (field, 'id'):
-            value: Any = candidate_dict.get(key)
-            if isinstance(value, str) and value:
-                return value
-    if isinstance(candidate, list) and candidate:
-        candidate_list = cast('list[Any]', candidate)
-        return _coerce_id(candidate_list[0], field=field)
-    raise ValueError(f'{field} must be a non-empty string (or a resource dict)')
 
 
 # MARK: ToolSet
@@ -72,8 +57,7 @@ class CloudflareToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_token:
-            raise ValueError('api_token is required')
+        require(api_token=api_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -122,11 +106,11 @@ class CloudflareToolSet:
             raise ValueError('per_page must be between 1 and 50')
         if include_metadata:
             per_page = min(per_page, _SUMMARY_MAX)
-        params: dict[str, Any] = {'page': page, 'per_page': per_page}
-        if name is not None:
-            params['name'] = name
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = {
+            'page': page,
+            'per_page': per_page,
+            **without_none({'name': name, 'status': status}),
+        }
         payload: dict[str, Any] = self._client.get('/zones', params=params).json()
         if not include_metadata:
             return payload
@@ -156,8 +140,8 @@ class CloudflareToolSet:
         ``zone_id`` accepts a string ID or a zone dict from
         ``list_zones(include_ids=True)``.
         """
-        zid = _coerce_id(zone_id, field='zone_id')
-        return self._client.get(f'/zones/{zid}').json()
+        zid = coerce_string_id(zone_id, field='zone_id')
+        return self._client.get(f'/zones/{segment(zid)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_dns_records(
@@ -182,20 +166,18 @@ class CloudflareToolSet:
 
         ``zone_id`` accepts a string ID or a zone dict.
         """
-        zid = _coerce_id(zone_id, field='zone_id')
+        zid = coerce_string_id(zone_id, field='zone_id')
         if per_page < 1 or per_page > 100:
             raise ValueError('per_page must be between 1 and 100')
         if include_metadata:
             per_page = min(per_page, _SUMMARY_MAX)
-        params: dict[str, Any] = {'page': page, 'per_page': per_page}
-        if type is not None:
-            params['type'] = type
-        if name is not None:
-            params['name'] = name
-        if content is not None:
-            params['content'] = content
+        params: dict[str, Any] = {
+            'page': page,
+            'per_page': per_page,
+            **without_none({'type': type, 'name': name, 'content': content}),
+        }
         payload: dict[str, Any] = self._client.get(
-            f'/zones/{zid}/dns_records', params=params
+            f'/zones/{segment(zid)}/dns_records', params=params
         ).json()
         if not include_metadata:
             return payload
@@ -238,9 +220,8 @@ class CloudflareToolSet:
 
         ``zone_id`` accepts a string ID or a zone dict.
         """
-        zid = _coerce_id(zone_id, field='zone_id')
-        if not type or not name or not content:
-            raise ValueError('type, name, and content are required')
+        zid = coerce_string_id(zone_id, field='zone_id')
+        require(type=type, name=name, content=content)
         body: dict[str, Any] = {
             'type': type,
             'name': name,
@@ -250,7 +231,7 @@ class CloudflareToolSet:
         }
         if priority is not None:
             body['priority'] = priority
-        return self._client.post(f'/zones/{zid}/dns_records', json=body).json()
+        return self._client.post(f'/zones/{segment(zid)}/dns_records', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_dns_record(
@@ -269,22 +250,16 @@ class CloudflareToolSet:
         Both ``zone_id`` and ``record_id`` accept either a string ID or
         a resource dict from the corresponding list call.
         """
-        zid = _coerce_id(zone_id, field='zone_id')
-        rid = _coerce_id(record_id, field='record_id')
-        body: dict[str, Any] = {}
-        if type is not None:
-            body['type'] = type
-        if name is not None:
-            body['name'] = name
-        if content is not None:
-            body['content'] = content
-        if ttl is not None:
-            body['ttl'] = ttl
-        if proxied is not None:
-            body['proxied'] = proxied
+        zid = coerce_string_id(zone_id, field='zone_id')
+        rid = coerce_string_id(record_id, field='record_id')
+        body: dict[str, Any] = without_none(
+            {'type': type, 'name': name, 'content': content, 'ttl': ttl, 'proxied': proxied}
+        )
         if not body:
             raise ValueError('at least one update field is required')
-        return self._client.patch(f'/zones/{zid}/dns_records/{rid}', json=body).json()
+        return self._client.patch(
+            f'/zones/{segment(zid)}/dns_records/{segment(rid)}', json=body
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_dns_record(
@@ -298,9 +273,9 @@ class CloudflareToolSet:
         Destructive — confirm with the user first. Both IDs accept a
         string or a resource dict from the corresponding list call.
         """
-        zid = _coerce_id(zone_id, field='zone_id')
-        rid = _coerce_id(record_id, field='record_id')
-        return self._client.delete(f'/zones/{zid}/dns_records/{rid}').json()
+        zid = coerce_string_id(zone_id, field='zone_id')
+        rid = coerce_string_id(record_id, field='record_id')
+        return self._client.delete(f'/zones/{segment(zid)}/dns_records/{segment(rid)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
     def purge_cache(
@@ -318,19 +293,14 @@ class CloudflareToolSet:
         cache repopulates. Pass ``purge_everything=True`` only when
         scoped purges (``files``/``tags``/``hosts``) are not enough.
         """
-        zid = _coerce_id(zone_id, field='zone_id')
+        zid = coerce_string_id(zone_id, field='zone_id')
         if not purge_everything and not files and not tags and not hosts:
             raise ValueError('Provide purge_everything=True, files, tags, or hosts')
         body: dict[str, Any] = {}
         if purge_everything:
             body['purge_everything'] = True
-        if files is not None:
-            body['files'] = files
-        if tags is not None:
-            body['tags'] = tags
-        if hosts is not None:
-            body['hosts'] = hosts
-        return self._client.post(f'/zones/{zid}/purge_cache', json=body).json()
+        body.update(without_none({'files': files, 'tags': tags, 'hosts': hosts}))
+        return self._client.post(f'/zones/{segment(zid)}/purge_cache', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_workers(
@@ -346,9 +316,10 @@ class CloudflareToolSet:
         — user-facing), ``created_on``, ``modified_on``, ``etag``. Set
         ``include_ids=True`` for the raw script ID.
         """
-        if not account_id:
-            raise ValueError('account_id is required')
-        payload: dict[str, Any] = self._client.get(f'/accounts/{account_id}/workers/scripts').json()
+        require(account_id=account_id)
+        payload: dict[str, Any] = self._client.get(
+            f'/accounts/{segment(account_id)}/workers/scripts'
+        ).json()
         if not include_metadata:
             return payload
         items: list[Any] = payload.get('result') or []
@@ -382,9 +353,10 @@ class CloudflareToolSet:
         — user-facing), ``creation_date``, ``location``. Bucket names are
         the primary identifier in R2; no separate ID is needed.
         """
-        if not account_id:
-            raise ValueError('account_id is required')
-        payload: dict[str, Any] = self._client.get(f'/accounts/{account_id}/r2/buckets').json()
+        require(account_id=account_id)
+        payload: dict[str, Any] = self._client.get(
+            f'/accounts/{segment(account_id)}/r2/buckets'
+        ).json()
         if not include_metadata:
             return payload
         result: Any = payload.get('result') or {}
@@ -425,9 +397,8 @@ class CloudflareToolSet:
         (lowercase, alphanumeric + dashes). ``location_hint`` (e.g.
         ``"WEUR"``) is advisory only.
         """
-        if not account_id or not name:
-            raise ValueError('account_id and name are required')
+        require(account_id=account_id, name=name)
         body: dict[str, Any] = {'name': name}
         if location_hint is not None:
             body['locationHint'] = location_hint
-        return self._client.post(f'/accounts/{account_id}/r2/buckets', json=body).json()
+        return self._client.post(f'/accounts/{segment(account_id)}/r2/buckets', json=body).json()

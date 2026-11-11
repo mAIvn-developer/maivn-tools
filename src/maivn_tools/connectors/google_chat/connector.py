@@ -12,7 +12,10 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import text_id_from
+from ...runtime._paths import path_segments
 from ..google_workspace._shared import TokenSource, make_bearer_auth
+from ...runtime._payloads import without_none
 
 _DEFAULT_LIST_LIMIT = 25
 _DEFAULT_MESSAGES_LIMIT = 20
@@ -104,11 +107,10 @@ class GoogleChatToolSet:
         """
         if page_size < 1 or page_size > 1000:
             raise ValueError('page_size must be between 1 and 1000')
-        params: dict[str, Any] = {'pageSize': page_size}
-        if page_token is not None:
-            params['pageToken'] = page_token
-        if filter is not None:
-            params['filter'] = filter
+        params: dict[str, Any] = {
+            'pageSize': page_size,
+            **without_none({'pageToken': page_token, 'filter': filter}),
+        }
         payload: dict[str, Any] = self._client.get('/v1/spaces', params=params).json()
         if not include_metadata:
             return payload
@@ -147,7 +149,7 @@ class GoogleChatToolSet:
         :meth:`list_spaces`.
         """
         resolved = self._resolve_space(name)
-        result: dict[str, Any] = self._client.get(f'/v1/{resolved}').json()
+        result: dict[str, Any] = self._client.get(f'/v1/{path_segments(resolved)}').json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -189,7 +191,7 @@ class GoogleChatToolSet:
         with the user first.
         """
         resolved = self._resolve_space(name)
-        self._client.delete(f'/v1/{resolved}')
+        self._client.delete(f'/v1/{path_segments(resolved)}')
         return {'name': resolved, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -203,23 +205,26 @@ class GoogleChatToolSet:
         page_token: str | None = None,
         include_metadata: bool = True,
         include_ids: bool = False,
+        use_admin_access: bool = True,
     ) -> dict[str, Any]:
-        """Search spaces across a Workspace organization (admin only).
+        """Search spaces across a Workspace organization, or the caller's own.
 
-        Google Chat's ``spaces:search`` is a domain-admin endpoint: it
-        always runs with ``useAdminAccess=true`` and requires user
-        authentication with administrator privileges and the
-        ``chat.admin.spaces`` (or ``chat.admin.spaces.readonly``) scope. It
-        is NOT a free-text display-name search; the request must carry a
-        structured ``query`` filter that includes a ``customer`` clause
-        (only ``customers/my_customer`` is supported) and a ``spaceType``
-        clause (currently only ``SPACE`` is valid).
+        With ``use_admin_access=True`` (the default) Google Chat's
+        ``spaces:search`` runs with the caller's Workspace administrator
+        privileges and requires the ``chat.admin.spaces`` (or
+        ``chat.admin.spaces.readonly``) scope. With ``use_admin_access=False``
+        it searches only the spaces the caller has joined. It is NOT a
+        free-text display-name search; the request must carry a structured
+        ``query`` filter with a ``spaceType`` clause (currently only
+        ``SPACE`` is valid) and, under admin access, a ``customer`` clause
+        (only ``customers/my_customer`` is supported).
 
         Pass a fully-formed structured ``query`` to use it verbatim, or
         leave ``query`` unset and let ``customer`` / ``space_type`` build the
-        required ``customer = "..." AND spaceType = "..."`` filter. For
-        ordinary (non-admin) callers, use :meth:`list_spaces` with its
-        ``filter`` param instead.
+        required filter (``customer`` is left out without admin access).
+        ``customer`` and ``space_type`` must not contain a quote or
+        backslash. For ordinary listing, :meth:`list_spaces` with its
+        ``filter`` param also works.
 
         Same summary shape as :meth:`list_spaces`. Pass ``include_ids=True``
         to receive resource names for follow-up tools.
@@ -227,9 +232,15 @@ class GoogleChatToolSet:
         if query is not None and not query:
             raise ValueError('query must be a non-empty string when provided')
         if query is None:
-            query = f'customer = "{customer}" AND spaceType = "{space_type}"'
+            # The filter syntax documents no escaping, so a quoted value must not hold one.
+            for field, value in (('customer', customer), ('space_type', space_type)):
+                if '"' in value or '\\' in value:
+                    raise ValueError(f'{field} must not contain a quote or backslash')
+            query = f'spaceType = "{space_type}"'
+            if use_admin_access:
+                query = f'customer = "{customer}" AND {query}'
         params: dict[str, Any] = {
-            'useAdminAccess': True,
+            'useAdminAccess': use_admin_access,
             'query': query,
             'pageSize': page_size,
         }
@@ -285,12 +296,13 @@ class GoogleChatToolSet:
         ``include_ids=True`` for the ``message_name`` follow-up tools need.
         """
         resolved = self._resolve_space(space)
-        params: dict[str, Any] = {'pageSize': page_size}
-        if page_token is not None:
-            params['pageToken'] = page_token
-        if filter is not None:
-            params['filter'] = filter
-        payload: dict[str, Any] = self._client.get(f'/v1/{resolved}/messages', params=params).json()
+        params: dict[str, Any] = {
+            'pageSize': page_size,
+            **without_none({'pageToken': page_token, 'filter': filter}),
+        }
+        payload: dict[str, Any] = self._client.get(
+            f'/v1/{path_segments(resolved)}/messages', params=params
+        ).json()
         if not include_metadata:
             return payload
 
@@ -332,7 +344,7 @@ class GoogleChatToolSet:
         ``include_ids=True``).
         """
         resolved = self._resolve_message(name)
-        result: dict[str, Any] = self._client.get(f'/v1/{resolved}').json()
+        result: dict[str, Any] = self._client.get(f'/v1/{path_segments(resolved)}').json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -363,22 +375,18 @@ class GoogleChatToolSet:
         resolved = self._resolve_space(space)
         if text is None and cards is None:
             raise ValueError('text or cards must be provided')
-        body: dict[str, Any] = {}
-        if text is not None:
-            body['text'] = text
-        if cards is not None:
-            body['cardsV2'] = cards
+        body: dict[str, Any] = without_none({'text': text, 'cardsV2': cards})
         if thread_key is not None:
             body['thread'] = {'threadKey': thread_key}
-        params: dict[str, Any] = {}
-        if message_id is not None:
-            params['messageId'] = message_id
-        if message_reply_option is not None:
-            params['messageReplyOption'] = message_reply_option
-        if request_id is not None:
-            params['requestId'] = request_id
+        params: dict[str, Any] = without_none(
+            {
+                'messageId': message_id,
+                'messageReplyOption': message_reply_option,
+                'requestId': request_id,
+            }
+        )
         result: dict[str, Any] = self._client.post(
-            f'/v1/{resolved}/messages',
+            f'/v1/{path_segments(resolved)}/messages',
             params=params or None,
             json=body,
         ).json()
@@ -399,13 +407,9 @@ class GoogleChatToolSet:
         :meth:`list_messages`.
         """
         resolved = self._resolve_message(name)
-        body: dict[str, Any] = {}
-        if text is not None:
-            body['text'] = text
-        if cards is not None:
-            body['cardsV2'] = cards
+        body: dict[str, Any] = without_none({'text': text, 'cardsV2': cards})
         result: dict[str, Any] = self._client.patch(
-            f'/v1/{resolved}',
+            f'/v1/{path_segments(resolved)}',
             params={'updateMask': update_mask},
             json=body,
         ).json()
@@ -419,7 +423,7 @@ class GoogleChatToolSet:
         the same tolerant input as :meth:`update_message`.
         """
         resolved = self._resolve_message(name)
-        self._client.delete(f'/v1/{resolved}')
+        self._client.delete(f'/v1/{path_segments(resolved)}')
         return {'name': resolved, 'deleted': True}
 
     # MARK: - Members
@@ -437,7 +441,9 @@ class GoogleChatToolSet:
         params: dict[str, Any] = {'pageSize': page_size}
         if page_token is not None:
             params['pageToken'] = page_token
-        result: dict[str, Any] = self._client.get(f'/v1/{resolved}/members', params=params).json()
+        result: dict[str, Any] = self._client.get(
+            f'/v1/{path_segments(resolved)}/members', params=params
+        ).json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -456,7 +462,9 @@ class GoogleChatToolSet:
             'member': {'name': user_name, 'type': 'HUMAN'},
             'role': role,
         }
-        result: dict[str, Any] = self._client.post(f'/v1/{resolved}/members', json=body).json()
+        result: dict[str, Any] = self._client.post(
+            f'/v1/{path_segments(resolved)}/members', json=body
+        ).json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -467,7 +475,7 @@ class GoogleChatToolSet:
         """
         if not name:
             raise ValueError('name must be a non-empty string')
-        self._client.delete(f'/v1/{name}')
+        self._client.delete(f'/v1/{path_segments(name)}')
         return {'name': name, 'removed': True}
 
     # MARK: - Reactions
@@ -482,7 +490,9 @@ class GoogleChatToolSet:
         if not emoji:
             raise ValueError('emoji must be non-empty')
         body: dict[str, Any] = {'emoji': {'unicode': emoji}}
-        result: dict[str, Any] = self._client.post(f'/v1/{resolved}/reactions', json=body).json()
+        result: dict[str, Any] = self._client.post(
+            f'/v1/{path_segments(resolved)}/reactions', json=body
+        ).json()
         return result
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -493,7 +503,7 @@ class GoogleChatToolSet:
         """
         if not name:
             raise ValueError('name must be a non-empty string')
-        self._client.delete(f'/v1/{name}')
+        self._client.delete(f'/v1/{path_segments(name)}')
         return {'name': name, 'removed': True}
 
     # MARK: - Internal
@@ -529,15 +539,10 @@ class GoogleChatToolSet:
 
     @staticmethod
     def _resolve_message(message: Any) -> str:
-        if isinstance(message, dict):
-            message_dict = cast('dict[str, Any]', message)
-            for key in ('message_name', 'name'):
-                value = message_dict.get(key)
-                if isinstance(value, str) and value:
-                    return value
-            raise ValueError('message dict must contain message_name or name')
-        if isinstance(message, str):
-            if not message:
-                raise ValueError('message name must be non-empty')
-            return message
-        raise ValueError('message must be a string or message dict')
+        return text_id_from(
+            message,
+            ('message_name', 'name'),
+            'message must be a string or message dict',
+            empty='message name must be non-empty',
+            missing='message dict must contain message_name or name',
+        )

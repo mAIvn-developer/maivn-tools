@@ -12,11 +12,14 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._urls import require_dns_label
+from ...runtime._paths import segment
 from .output_schemas import (
     LIST_CUSTOMERS_OUTPUT,
     LIST_ORDERS_OUTPUT,
     LIST_PRODUCTS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -40,7 +43,7 @@ def _coerce_resource_id(candidate: Any, *, field: str) -> str | int:
         candidate_dict = cast(dict[str, Any], candidate)
         for key in (field, 'id'):
             value: Any = candidate_dict.get(key)
-            if isinstance(value, str | int) and value:
+            if isinstance(value, str | int) and not isinstance(value, bool) and value:
                 return value
         nested: Any = (
             candidate_dict.get('product')
@@ -49,7 +52,7 @@ def _coerce_resource_id(candidate: Any, *, field: str) -> str | int:
         )
         if isinstance(nested, dict):
             return _coerce_resource_id(nested, field=field)
-    if isinstance(candidate, str | int) and candidate:
+    if isinstance(candidate, str | int) and not isinstance(candidate, bool) and candidate:
         return candidate
     raise ValueError(f'{field} is required (got: {type_name})')
 
@@ -89,12 +92,11 @@ class ShopifyToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not shop or not access_token:
-            raise ValueError('shop and access_token are required')
+        require(shop=shop, access_token=access_token)
         self.connection = connection
-        self._api_version = api_version
+        self._api_version = segment(api_version)
         self._client = HttpClient(
-            base_url=f'https://{shop}.myshopify.com',
+            base_url=f'https://{require_dns_label(shop, name="shop")}.myshopify.com',
             auth=ApiKeyAuth(access_token, header='X-Shopify-Access-Token'),
             transport=transport,
             default_headers={'Accept': 'application/json'},
@@ -216,11 +218,10 @@ class ShopifyToolSet:
         """
         if limit < 1 or limit > 250:
             raise ValueError('limit must be between 1 and 250')
-        params: dict[str, Any] = {'limit': limit}
-        if page_info is not None:
-            params['page_info'] = page_info
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = {
+            'limit': limit,
+            **without_none({'page_info': page_info, 'status': status}),
+        }
         payload: dict[str, Any] = self._client.get(
             self._path('/products.json'), params=params
         ).json()
@@ -241,11 +242,10 @@ class ShopifyToolSet:
         Use after ``list_products(include_ids=True)`` when you need
         descriptions, all variants, images, or metafields.
         """
-        if not product_id:
-            raise ValueError('product_id is required')
+        require(product_id=product_id)
         return cast(
             dict[str, Any],
-            self._client.get(self._path(f'/products/{product_id}.json')).json(),
+            self._client.get(self._path(f'/products/{segment(product_id)}.json')).json(),
         )
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -283,7 +283,7 @@ class ShopifyToolSet:
         return cast(
             dict[str, Any],
             self._client.put(
-                self._path(f'/products/{resolved_id}.json'),
+                self._path(f'/products/{segment(resolved_id)}.json'),
                 json={'product': {'id': resolved_id, **product}},
             ).json(),
         )
@@ -298,7 +298,7 @@ class ShopifyToolSet:
         if product_id in (None, '', 0):
             raise ValueError('product_id is required')
         resolved_id = _coerce_resource_id(product_id, field='product_id')
-        self._client.delete(self._path(f'/products/{resolved_id}.json'))
+        self._client.delete(self._path(f'/products/{segment(resolved_id)}.json'))
         return {'id': resolved_id, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -325,13 +325,17 @@ class ShopifyToolSet:
         """
         if limit < 1 or limit > 250:
             raise ValueError('limit must be between 1 and 250')
-        params: dict[str, Any] = {'status': status, 'limit': limit}
-        if financial_status is not None:
-            params['financial_status'] = financial_status
-        if fulfillment_status is not None:
-            params['fulfillment_status'] = fulfillment_status
-        if page_info is not None:
-            params['page_info'] = page_info
+        params: dict[str, Any] = {
+            'status': status,
+            'limit': limit,
+            **without_none(
+                {
+                    'financial_status': financial_status,
+                    'fulfillment_status': fulfillment_status,
+                    'page_info': page_info,
+                }
+            ),
+        }
         payload: dict[str, Any] = self._client.get(self._path('/orders.json'), params=params).json()
         if include_raw:
             return payload
@@ -350,11 +354,10 @@ class ShopifyToolSet:
         Use after ``list_orders(include_ids=True)`` to pull the full order
         record for refund/fulfillment work.
         """
-        if not order_id:
-            raise ValueError('order_id is required')
+        require(order_id=order_id)
         return cast(
             dict[str, Any],
-            self._client.get(self._path(f'/orders/{order_id}.json')).json(),
+            self._client.get(self._path(f'/orders/{segment(order_id)}.json')).json(),
         )
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -392,17 +395,13 @@ class ShopifyToolSet:
         if order_id in (None, '', 0):
             raise ValueError('order_id is required')
         resolved_id = _coerce_resource_id(order_id, field='order_id')
-        body: dict[str, Any] = {}
-        if reason is not None:
-            body['reason'] = reason
-        if refund is not None:
-            body['refund'] = refund
-        if restock is not None:
-            body['restock'] = restock
+        body: dict[str, Any] = without_none(
+            {'reason': reason, 'refund': refund, 'restock': restock}
+        )
         return cast(
             dict[str, Any],
             self._client.post(
-                self._path(f'/orders/{resolved_id}/cancel.json'),
+                self._path(f'/orders/{segment(resolved_id)}/cancel.json'),
                 json=body or None,
             ).json(),
         )
@@ -537,7 +536,7 @@ class ShopifyToolSet:
         https://shopify.dev/changelog/some-endpoint-deprecations-on-the-fulfillment-api-and-the-introduction-of-fulfillment-order-api
         """
         payload: dict[str, Any] = self._client.get(
-            self._path(f'/orders/{order_id}/fulfillment_orders.json')
+            self._path(f'/orders/{segment(order_id)}/fulfillment_orders.json')
         ).json()
         orders: list[Any] = payload.get('fulfillment_orders') or []
         return [cast(dict[str, Any], fo) for fo in orders if isinstance(fo, dict)]
@@ -570,8 +569,7 @@ class ShopifyToolSet:
 
         Returns the new fulfillment resource.
         """
-        if not order_id:
-            raise ValueError('order_id is required')
+        require(order_id=order_id)
         if line_items_by_fulfillment_order is None:
             fulfillment_orders = self._list_fulfillment_orders(order_id)
             line_items_by_fulfillment_order = [
@@ -583,11 +581,8 @@ class ShopifyToolSet:
                 raise ValueError(f'order {order_id} has no open fulfillment orders')
         fulfillment: dict[str, Any] = {
             'line_items_by_fulfillment_order': line_items_by_fulfillment_order,
+            **without_none({'tracking_info': tracking_info, 'notify_customer': notify_customer}),
         }
-        if tracking_info is not None:
-            fulfillment['tracking_info'] = tracking_info
-        if notify_customer is not None:
-            fulfillment['notify_customer'] = notify_customer
         return cast(
             dict[str, Any],
             self._client.post(

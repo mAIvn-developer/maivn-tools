@@ -12,8 +12,11 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpTransport
+from ...runtime._ids import extract_calendar_id
+from ...runtime._paths import checked_segment, segment
 from ._shared import GRAPH_API_URL, TokenSource, make_graph_client
 from .output_schemas import LIST_CALENDARS_OUTPUT, LIST_EVENTS_OUTPUT
+from ...runtime._payloads import without_none
 
 # MARK: - Constants
 
@@ -58,7 +61,7 @@ class OutlookCalendarToolSet:
         if not user:
             raise ValueError('user must be a non-empty string')
         self.connection = connection
-        self._user = user
+        self._user = checked_segment(user)
         self._client = make_graph_client(token, transport=transport, base_url=base_url)
 
     # MARK: - Tools
@@ -130,21 +133,18 @@ class OutlookCalendarToolSet:
         """
         if top < 1 or top > 1000:
             raise ValueError('top must be between 1 and 1000')
-        path_calendar = _extract_calendar_id(calendar_id) if calendar_id is not None else None
+        path_calendar = extract_calendar_id(calendar_id) if calendar_id is not None else None
         path = '/calendarView' if start and end else '/events'
         if path_calendar is not None:
             path = (
-                f'/calendars/{path_calendar}/calendarView'
+                f'/calendars/{segment(path_calendar)}/calendarView'
                 if start and end
-                else f'/calendars/{path_calendar}/events'
+                else f'/calendars/{segment(path_calendar)}/events'
             )
-        params: dict[str, Any] = {'$top': top}
-        if start is not None:
-            params['startDateTime'] = start
-        if end is not None:
-            params['endDateTime'] = end
-        if filter is not None:
-            params['$filter'] = filter
+        params: dict[str, Any] = {
+            '$top': top,
+            **without_none({'startDateTime': start, 'endDateTime': end, '$filter': filter}),
+        }
         payload: dict[str, Any] = self._client.get(self._user_path(path), params=params).json()
         if not include_metadata:
             return payload
@@ -158,7 +158,7 @@ class OutlookCalendarToolSet:
         :meth:`list_events` (with ``include_ids=True``).
         """
         resolved = _extract_event_id(event_id)
-        return self._client.get(self._user_path(f'/events/{resolved}')).json()
+        return self._client.get(self._user_path(f'/events/{segment(resolved)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_event(
@@ -185,16 +185,11 @@ class OutlookCalendarToolSet:
             'subject': subject,
             'start': start,
             'end': end,
+            **without_none({'body': body, 'attendees': attendees, 'location': location}),
         }
-        if body is not None:
-            payload['body'] = body
-        if attendees is not None:
-            payload['attendees'] = attendees
-        if location is not None:
-            payload['location'] = location
         if calendar_id is not None:
-            resolved_calendar = _extract_calendar_id(calendar_id)
-            path = f'/calendars/{resolved_calendar}/events'
+            resolved_calendar = extract_calendar_id(calendar_id)
+            path = f'/calendars/{segment(resolved_calendar)}/events'
         else:
             path = '/events'
         return self._client.post(self._user_path(path), json=payload).json()
@@ -209,7 +204,9 @@ class OutlookCalendarToolSet:
         if not patch:
             raise ValueError('patch must be a non-empty dict')
         resolved = _extract_event_id(event_id)
-        return self._client.patch(self._user_path(f'/events/{resolved}'), json=patch).json()
+        return self._client.patch(
+            self._user_path(f'/events/{segment(resolved)}'), json=patch
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_event(self, event_id: Any) -> dict[str, Any]:
@@ -220,7 +217,7 @@ class OutlookCalendarToolSet:
         raw ID string or an event dict.
         """
         resolved = _extract_event_id(event_id)
-        response = self._client.delete(self._user_path(f'/events/{resolved}'))
+        response = self._client.delete(self._user_path(f'/events/{segment(resolved)}'))
         return {'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -232,8 +229,8 @@ class OutlookCalendarToolSet:
         """
         if isinstance(calendar_id, str) and calendar_id == 'primary':
             return self._client.get(self._user_path('/calendar')).json()
-        resolved = _extract_calendar_id(calendar_id)
-        return self._client.get(self._user_path(f'/calendars/{resolved}')).json()
+        resolved = extract_calendar_id(calendar_id)
+        return self._client.get(self._user_path(f'/calendars/{segment(resolved)}')).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(LIST_EVENTS_OUTPUT)
@@ -258,7 +255,7 @@ class OutlookCalendarToolSet:
             raise ValueError('top must be between 1 and 1000')
         resolved = _extract_event_id(event_id)
         payload: dict[str, Any] = self._client.get(
-            self._user_path(f'/events/{resolved}/instances'),
+            self._user_path(f'/events/{segment(resolved)}/instances'),
             params={'startDateTime': start, 'endDateTime': end, '$top': top},
         ).json()
         if not include_metadata:
@@ -286,7 +283,7 @@ class OutlookCalendarToolSet:
         if comment is not None:
             payload['comment'] = comment
         resp = self._client.post(
-            self._user_path(f'/events/{resolved}/{response}'),
+            self._user_path(f'/events/{segment(resolved)}/{segment(response)}'),
             json=payload,
         )
         return {'responded': True, 'response': response, 'status': resp.status}
@@ -303,7 +300,7 @@ class OutlookCalendarToolSet:
         if comment is not None:
             payload['comment'] = comment
         resp = self._client.post(
-            self._user_path(f'/events/{resolved}/cancel'),
+            self._user_path(f'/events/{segment(resolved)}/cancel'),
             json=payload or None,
         )
         return {'cancelled': True, 'status': resp.status}
@@ -329,7 +326,7 @@ class OutlookCalendarToolSet:
         if comment is not None:
             payload['comment'] = comment
         resp = self._client.post(
-            self._user_path(f'/events/{resolved}/forward'),
+            self._user_path(f'/events/{segment(resolved)}/forward'),
             json=payload,
         )
         return {'forwarded': True, 'status': resp.status}
@@ -359,11 +356,10 @@ class OutlookCalendarToolSet:
             ],
             'meetingDuration': f'PT{int(meeting_duration_minutes)}M',
             'maxCandidates': max_candidates,
+            **without_none(
+                {'timeConstraint': time_constraint, 'locationConstraint': location_constraint}
+            ),
         }
-        if time_constraint is not None:
-            payload['timeConstraint'] = time_constraint
-        if location_constraint is not None:
-            payload['locationConstraint'] = location_constraint
         return self._client.post(
             self._user_path('/findMeetingTimes'),
             json=payload,
@@ -395,9 +391,9 @@ class OutlookCalendarToolSet:
         """
         if not patch:
             raise ValueError('patch must contain at least one field')
-        resolved = _extract_calendar_id(calendar_id)
+        resolved = extract_calendar_id(calendar_id)
         return self._client.patch(
-            self._user_path(f'/calendars/{resolved}'),
+            self._user_path(f'/calendars/{segment(resolved)}'),
             json=patch,
         ).json()
 
@@ -408,8 +404,8 @@ class OutlookCalendarToolSet:
         ``calendar_id`` accepts a raw ID or a calendar dict. Destructive
         — confirm with the user first.
         """
-        resolved = _extract_calendar_id(calendar_id)
-        self._client.delete(self._user_path(f'/calendars/{resolved}'))
+        resolved = extract_calendar_id(calendar_id)
+        self._client.delete(self._user_path(f'/calendars/{segment(resolved)}'))
         return {'id': resolved, 'deleted': True}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -472,22 +468,6 @@ def _extract_event_id(candidate: Any) -> str:
                 continue
         raise ValueError('no valid event id found in list')
     raise ValueError('event_id must be a string, dict, or list with an id')
-
-
-def _extract_calendar_id(candidate: Any) -> str:
-    """Extract a Graph calendar ID from a string or a calendar dict."""
-    if isinstance(candidate, str):
-        if not candidate:
-            raise ValueError('calendar_id must be a non-empty string')
-        return candidate
-    if isinstance(candidate, dict):
-        candidate_dict = cast(dict[str, Any], candidate)
-        for key in ('calendar_id', 'id'):
-            value: object = candidate_dict.get(key)
-            if isinstance(value, str) and value:
-                return value
-        raise ValueError("calendar dict must contain a non-empty 'calendar_id' or 'id'")
-    raise ValueError('calendar_id must be a string or dict with an id')
 
 
 def _coerce_str(value: object) -> str:

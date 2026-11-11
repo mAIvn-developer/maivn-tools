@@ -13,6 +13,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import (
     GET_FOLLOWERS_OUTPUT,
     GET_FOLLOWING_OUTPUT,
@@ -20,6 +21,7 @@ from .output_schemas import (
     GET_USER_TWEETS_OUTPUT,
     SEARCH_RECENT_TWEETS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='x')
@@ -71,8 +73,7 @@ class XToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not bearer_token:
-            raise ValueError('bearer_token is required')
+        require(bearer_token=bearer_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -231,12 +232,12 @@ class XToolSet:
             params['user.fields'] = ','.join(user_fields)
         if user_id is not None:
             return self._client.get(
-                f'/2/users/{user_id}',
+                f'/2/users/{segment(user_id)}',
                 params=params or None,
             ).json()
         assert username is not None
         return self._client.get(
-            f'/2/users/by/username/{username}',
+            f'/2/users/by/username/{segment(username)}',
             params=params or None,
         ).json()
 
@@ -278,7 +279,7 @@ class XToolSet:
         if expansions is not None:
             params['expansions'] = ','.join(expansions)
         return self._client.get(
-            f'/2/tweets/{tweet_id}',
+            f'/2/tweets/{segment(tweet_id)}',
             params=params or None,
         ).json()
 
@@ -326,13 +327,13 @@ class XToolSet:
             raise ValueError('query must be a non-empty string')
         if max_results < 10 or max_results > 100:
             raise ValueError('max_results must be between 10 and 100')
-        params: dict[str, Any] = {'query': query, 'max_results': max_results}
-        if next_token is not None:
-            params['next_token'] = next_token
-        if start_time is not None:
-            params['start_time'] = start_time
-        if end_time is not None:
-            params['end_time'] = end_time
+        params: dict[str, Any] = {
+            'query': query,
+            'max_results': max_results,
+            **without_none(
+                {'next_token': next_token, 'start_time': start_time, 'end_time': end_time}
+            ),
+        }
         merged_fields = list(tweet_fields) if tweet_fields else []
         if include_metadata:
             for needed in ('created_at', 'public_metrics', 'author_id'):
@@ -411,7 +412,7 @@ class XToolSet:
         if merged_fields:
             params['tweet.fields'] = ','.join(merged_fields)
         payload: dict[str, Any] = self._client.get(
-            f'/2/users/{user_id}/tweets',
+            f'/2/users/{segment(user_id)}/tweets',
             params=params,
         ).json()
         if not include_metadata:
@@ -465,7 +466,7 @@ class XToolSet:
             params['tweet.fields'] = 'created_at,public_metrics,author_id'
             params['expansions'] = 'author_id'
         payload: dict[str, Any] = self._client.get(
-            f'/2/users/{user_id}/mentions',
+            f'/2/users/{segment(user_id)}/mentions',
             params=params,
         ).json()
         if not include_metadata:
@@ -520,10 +521,7 @@ class XToolSet:
             body['quote_tweet_id'] = quote_tweet_id
         if media_ids is not None:
             body['media'] = {'media_ids': media_ids}
-        if reply_settings is not None:
-            body['reply_settings'] = reply_settings
-        if poll is not None:
-            body['poll'] = poll
+        body.update(without_none({'reply_settings': reply_settings, 'poll': poll}))
         return self._client.post('/2/tweets', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -535,7 +533,7 @@ class XToolSet:
         reversible — confirm with the user before calling.
         """
         tweet_id = self._select_tweet_id(tweet)
-        return self._client.delete(f'/2/tweets/{tweet_id}').json()
+        return self._client.delete(f'/2/tweets/{segment(tweet_id)}').json()
 
     # MARK: - Likes, follows, retweets
 
@@ -555,7 +553,7 @@ class XToolSet:
             raise ValueError('user_id must be non-empty')
         tweet_id = self._select_tweet_id(tweet)
         return self._client.post(
-            f'/2/users/{user_id}/likes',
+            f'/2/users/{segment(user_id)}/likes',
             json={'tweet_id': tweet_id},
         ).json()
 
@@ -575,7 +573,7 @@ class XToolSet:
             raise ValueError('user_id must be non-empty')
         tweet_id = self._select_tweet_id(tweet)
         return self._client.delete(
-            f'/2/users/{user_id}/likes/{tweet_id}',
+            f'/2/users/{segment(user_id)}/likes/{segment(tweet_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -593,7 +591,7 @@ class XToolSet:
             raise ValueError('user_id must be non-empty')
         tweet_id = self._select_tweet_id(tweet)
         return self._client.post(
-            f'/2/users/{user_id}/retweets',
+            f'/2/users/{segment(user_id)}/retweets',
             json={'tweet_id': tweet_id},
         ).json()
 
@@ -612,7 +610,7 @@ class XToolSet:
             raise ValueError('user_id must be non-empty')
         tweet_id = self._select_tweet_id(tweet)
         return self._client.delete(
-            f'/2/users/{user_id}/retweets/{tweet_id}',
+            f'/2/users/{segment(user_id)}/retweets/{segment(tweet_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -625,7 +623,7 @@ class XToolSet:
         if not user_id or not target_user_id:
             raise ValueError('user_id and target_user_id must be non-empty')
         return self._client.post(
-            f'/2/users/{user_id}/following',
+            f'/2/users/{segment(user_id)}/following',
             json={'target_user_id': target_user_id},
         ).json()
 
@@ -639,7 +637,7 @@ class XToolSet:
         if not user_id or not target_user_id:
             raise ValueError('user_id and target_user_id must be non-empty')
         return self._client.delete(
-            f'/2/users/{user_id}/following/{target_user_id}',
+            f'/2/users/{segment(user_id)}/following/{segment(target_user_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -668,7 +666,7 @@ class XToolSet:
         if include_metadata:
             params['user.fields'] = 'username,name,public_metrics'
         payload: dict[str, Any] = self._client.get(
-            f'/2/users/{user_id}/followers',
+            f'/2/users/{segment(user_id)}/followers',
             params=params,
         ).json()
         if not include_metadata:
@@ -714,7 +712,7 @@ class XToolSet:
         if include_metadata:
             params['user.fields'] = 'username,name,public_metrics'
         payload: dict[str, Any] = self._client.get(
-            f'/2/users/{user_id}/following',
+            f'/2/users/{segment(user_id)}/following',
             params=params,
         ).json()
         if not include_metadata:
@@ -747,7 +745,7 @@ class XToolSet:
         """
         if not user_id:
             raise ValueError('user_id must be a non-empty string')
-        return self._client.get(f'/2/users/{user_id}/owned_lists').json()
+        return self._client.get(f'/2/users/{segment(user_id)}/owned_lists').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_list(
@@ -776,7 +774,7 @@ class XToolSet:
         """
         if not list_id:
             raise ValueError('list_id must be a non-empty string')
-        return self._client.delete(f'/2/lists/{list_id}').json()
+        return self._client.delete(f'/2/lists/{segment(list_id)}').json()
 
     # MARK: - Direct messages
 
@@ -790,6 +788,6 @@ class XToolSet:
         if not participant_id or not text:
             raise ValueError('participant_id and text must be non-empty')
         return self._client.post(
-            f'/2/dm_conversations/with/{participant_id}/messages',
+            f'/2/dm_conversations/with/{segment(participant_id)}/messages',
             json={'text': text},
         ).json()

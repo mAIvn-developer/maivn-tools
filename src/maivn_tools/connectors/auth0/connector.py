@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from typing import Any, cast
-from urllib.parse import quote
 
 from maivn import tool_output, toolify, toolset
 
@@ -14,6 +13,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import text_id_from
 from .output_schemas import (
     LIST_CLIENTS_OUTPUT,
     LIST_CONNECTIONS_OUTPUT,
@@ -21,6 +21,9 @@ from .output_schemas import (
     LIST_ROLES_OUTPUT,
     LIST_USERS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
+from ...runtime._paths import segment
+from ...runtime._urls import require_hostname
 
 
 @toolset(prefix='auth0')
@@ -52,11 +55,10 @@ class Auth0ToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not domain or not access_token:
-            raise ValueError('domain and access_token are required')
+        require(domain=domain, access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
-            base_url=f'https://{domain.rstrip("/")}',
+            base_url=f'https://{require_hostname(domain.rstrip("/"), name="domain")}',
             auth=BearerTokenAuth(access_token),
             transport=transport,
             default_headers={
@@ -164,15 +166,9 @@ class Auth0ToolSet:
         Returns the raw Auth0 ``user_id`` (e.g. ``"auth0|abc"``). Used by
         write tools that need to tolerate the natural output of list_users.
         """
-        if isinstance(user_or_id, str) and user_or_id:
-            return user_or_id
-        if isinstance(user_or_id, dict):
-            user_dict = cast('dict[str, Any]', user_or_id)
-            for key in ('user_id', 'id'):
-                value: Any = user_dict.get(key)
-                if isinstance(value, str) and value:
-                    return value
-        raise ValueError("expected a user_id string or a user dict with 'user_id'")
+        return text_id_from(
+            user_or_id, ('user_id', 'id'), "expected a user_id string or a user dict with 'user_id'"
+        )
 
     # MARK: - Tools
 
@@ -239,9 +235,8 @@ class Auth0ToolSet:
         and login statistics. Use after list_users(include_ids=True) when
         you need the full profile.
         """
-        if not user_id:
-            raise ValueError('user_id is required')
-        return self._client.get(f'/api/v2/users/{quote(user_id, safe="")}').json()
+        require(user_id=user_id)
+        return self._client.get(f'/api/v2/users/{segment(user_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_user(
@@ -262,24 +257,22 @@ class Auth0ToolSet:
         list_connections. Returns the new user resource with the assigned
         ``user_id``. Confirm sensitive identity changes with the user first.
         """
-        if not connection:
-            raise ValueError('connection is required')
+        require(connection=connection)
         if not email and not username:
             raise ValueError('email or username is required')
         body: dict[str, Any] = {
             'connection': connection,
             'email_verified': email_verified,
+            **without_none(
+                {
+                    'email': email,
+                    'username': username,
+                    'password': password,
+                    'user_metadata': user_metadata,
+                    'app_metadata': app_metadata,
+                }
+            ),
         }
-        if email is not None:
-            body['email'] = email
-        if username is not None:
-            body['username'] = username
-        if password is not None:
-            body['password'] = password
-        if user_metadata is not None:
-            body['user_metadata'] = user_metadata
-        if app_metadata is not None:
-            body['app_metadata'] = app_metadata
         return self._client.post('/api/v2/users', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -300,20 +293,18 @@ class Auth0ToolSet:
         identity-sensitive fields such as ``email`` or ``blocked``.
         """
         resolved_id = self._resolve_user_id(user_id)
-        body: dict[str, Any] = {}
-        if blocked is not None:
-            body['blocked'] = blocked
-        if email is not None:
-            body['email'] = email
-        if email_verified is not None:
-            body['email_verified'] = email_verified
-        if user_metadata is not None:
-            body['user_metadata'] = user_metadata
-        if app_metadata is not None:
-            body['app_metadata'] = app_metadata
+        body: dict[str, Any] = without_none(
+            {
+                'blocked': blocked,
+                'email': email,
+                'email_verified': email_verified,
+                'user_metadata': user_metadata,
+                'app_metadata': app_metadata,
+            }
+        )
         if not body:
             raise ValueError('at least one update field is required')
-        return self._client.patch(f'/api/v2/users/{quote(resolved_id, safe="")}', json=body).json()
+        return self._client.patch(f'/api/v2/users/{segment(resolved_id)}', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_user(self, user_id: Any) -> dict[str, Any]:
@@ -324,7 +315,7 @@ class Auth0ToolSet:
         Returns ``{"user_id": ..., "deleted": True, "status": ...}``.
         """
         resolved_id = self._resolve_user_id(user_id)
-        response = self._client.delete(f'/api/v2/users/{quote(resolved_id, safe="")}')
+        response = self._client.delete(f'/api/v2/users/{segment(resolved_id)}')
         return {'user_id': resolved_id, 'deleted': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -388,10 +379,9 @@ class Auth0ToolSet:
         first). Returns ``{"status": ..., "assigned": True}``.
         """
         resolved_id = self._resolve_user_id(user_id)
-        if not role_ids:
-            raise ValueError('role_ids is required')
+        require(role_ids=role_ids)
         response = self._client.post(
-            f'/api/v2/users/{quote(resolved_id, safe="")}/roles',
+            f'/api/v2/users/{segment(resolved_id)}/roles',
             json={'roles': role_ids},
         )
         return {'status': response.status, 'assigned': True}

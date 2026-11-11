@@ -27,6 +27,8 @@ from typing import Any, Protocol, cast
 
 from maivn import tool_output, toolify, toolset
 
+from .._sql import SELECT_WITH_EXPLAIN, check_read_only_sql, is_plain_identifier
+from .._rows import paginate_summary, row_as_tuple
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from .output_schemas import (
@@ -46,7 +48,11 @@ from .output_schemas import (
 )
 
 _FORBIDDEN_KEYWORDS = re.compile(
-    r'\b(insert|update|delete|drop|alter|create|replace|truncate|grant|revoke|comment|vacuum|analyze|copy)\b',
+    # SELECT ... INTO creates a table; the functions read or write server files or reach
+    # other servers.
+    r'\b(insert|update|delete|drop|alter|create|replace|truncate|grant|revoke|comment|vacuum'
+    r'|analyze|copy|into|pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export'
+    r'|dblink\w*)\b',
     re.IGNORECASE,
 )
 
@@ -77,28 +83,6 @@ class PostgresConnection(Protocol):
 
 
 PostgresConnectionFactory = Callable[[], PostgresConnection]
-
-
-def _paginate_summary(
-    rows: list[dict[str, Any]],
-    *,
-    key: str,
-    ref_prefix: str,
-    max_results: int,
-) -> dict[str, Any]:
-    """Wrap a row list into the standard summary envelope."""
-    total = len(rows)
-    slice_ = rows[:max_results]
-    summaries: list[dict[str, Any]] = []
-    for index, row in enumerate(slice_, start=1):
-        summary = {f'{ref_prefix}_ref': f'{ref_prefix}_{index}', **row}
-        summaries.append(summary)
-    return {
-        key: summaries,
-        'returned': len(summaries),
-        'total': total,
-        'truncated': total > len(summaries),
-    }
 
 
 @toolset(prefix='postgres')
@@ -175,7 +159,7 @@ class PostgresToolSet:
         rows = _run_select(self._open(), sql, (schema,), self._row_limit)['rows']
         for row in rows:
             row['schema'] = schema
-        return _paginate_summary(rows, key='tables', ref_prefix='table', max_results=max_results)
+        return paginate_summary(rows, key='tables', ref_prefix='table', max_results=max_results)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(PG_DESCRIBE_TABLE_OUTPUT)
@@ -236,7 +220,7 @@ class PostgresToolSet:
             'ORDER BY schema_name'
         )
         rows = _run_select(self._open(), sql, None, self._row_limit)['rows']
-        return _paginate_summary(rows, key='schemas', ref_prefix='schema', max_results=max_results)
+        return paginate_summary(rows, key='schemas', ref_prefix='schema', max_results=max_results)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(PG_LIST_VIEWS_OUTPUT)
@@ -268,7 +252,7 @@ class PostgresToolSet:
         rows = _run_select(self._open(), sql, (schema, schema), self._row_limit)['rows']
         for row in rows:
             row['schema'] = schema
-        return _paginate_summary(rows, key='views', ref_prefix='view', max_results=max_results)
+        return paginate_summary(rows, key='views', ref_prefix='view', max_results=max_results)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(PG_LIST_INDEXES_OUTPUT)
@@ -307,7 +291,7 @@ class PostgresToolSet:
             )
             params = (schema, table)
         rows = _run_select(self._open(), sql, params, self._row_limit)['rows']
-        return _paginate_summary(rows, key='indexes', ref_prefix='index', max_results=max_results)
+        return paginate_summary(rows, key='indexes', ref_prefix='index', max_results=max_results)
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     @tool_output(PG_LIST_FOREIGN_KEYS_OUTPUT)
@@ -434,7 +418,7 @@ class PostgresToolSet:
         """
         if limit < 1 or limit > self._row_limit:
             raise ValueError(f'limit must be between 1 and {self._row_limit}')
-        if not _is_safe_identifier(schema) or not _is_safe_identifier(name):
+        if not is_plain_identifier(schema) or not is_plain_identifier(name):
             raise ValueError(f'Invalid table reference: {schema!r}.{name!r}')
         return self.run_query(
             f'SELECT * FROM "{schema}"."{name}" LIMIT %s',
@@ -451,7 +435,7 @@ class PostgresToolSet:
         well-indexed tables; for huge tables consider
         :meth:`get_table_size` to estimate via reltuples instead.
         """
-        if not _is_safe_identifier(schema) or not _is_safe_identifier(name):
+        if not is_plain_identifier(schema) or not is_plain_identifier(name):
             raise ValueError(f'Invalid table reference: {schema!r}.{name!r}')
         rows = _run_select(
             self._open(),
@@ -525,29 +509,13 @@ class PostgresToolSet:
         return cast(PostgresConnection, psycopg_connect(self._dsn))
 
 
-def _is_safe_identifier(name: str) -> bool:
-    """Allow only plain SQL identifiers (no quotes/dots/whitespace).
-
-    ``sample_table``/``count_rows`` interpolate ``schema``/``name`` straight
-    into quoted identifiers, so an embedded quote could break out of the
-    identifier and inject arbitrary SQL. Restrict to the same strict shape the
-    sqlite connector enforces; callers needing exotic identifiers can use
-    ``run_query`` with proper quoting.
-    """
-    return bool(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name))
-
-
 def _validate_read_only_sql(sql: object) -> None:
-    if not isinstance(sql, str) or not sql.strip():
-        raise ValueError('sql must be a non-empty string')
-    stripped = sql.strip().rstrip(';')
-    if ';' in stripped:
-        raise ValueError('Compound statements are not allowed')
-    first_word = stripped.split(None, 1)[0].lower()
-    if first_word not in {'select', 'with', 'explain'}:
-        raise ValueError('Only SELECT, WITH, and EXPLAIN statements are allowed in run_query')
-    if _FORBIDDEN_KEYWORDS.search(stripped):
-        raise ValueError('Query contains a forbidden mutation keyword')
+    check_read_only_sql(
+        sql,
+        forbidden=_FORBIDDEN_KEYWORDS,
+        statements=SELECT_WITH_EXPLAIN,
+        statements_message='Only SELECT, WITH, and EXPLAIN statements are allowed in run_query',
+    )
 
 
 def _run_select(
@@ -559,8 +527,10 @@ def _run_select(
     with closing(connection) as conn, closing(conn.cursor()) as cur:
         try:
             cur.execute('SET TRANSACTION READ ONLY')
-        except Exception:  # noqa: BLE001 - some fake drivers do not support it
-            pass
+        except Exception as error:
+            # Without the read-only transaction the keyword filter is the only guard.
+            message = 'could not start a read-only transaction; the query was not run'
+            raise RuntimeError(message) from error
         if params is None:
             cur.execute(sql)
         else:
@@ -570,7 +540,7 @@ def _run_select(
         rows_slice = fetched[:row_limit]
         columns = [desc[0] for desc in cur.description] if cur.description else []
         if columns:
-            rows = [dict(zip(columns, _row_as_tuple(row), strict=False)) for row in rows_slice]
+            rows = [dict(zip(columns, row_as_tuple(row), strict=False)) for row in rows_slice]
         else:
             rows = []
     return {
@@ -579,13 +549,3 @@ def _run_select(
         'row_count': len(rows),
         'truncated': truncated,
     }
-
-
-def _row_as_tuple(row: Any) -> tuple[Any, ...]:
-    if isinstance(row, tuple):
-        return cast('tuple[Any, ...]', row)
-    if isinstance(row, list):
-        return tuple(cast('list[Any]', row))
-    if isinstance(row, dict):
-        return tuple(cast('dict[Any, Any]', row).values())
-    return tuple(row)

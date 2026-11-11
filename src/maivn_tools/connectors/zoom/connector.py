@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 _DEFAULT_LIST_LIMIT = 25
 
@@ -61,8 +63,7 @@ class ZoomToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not token:
-            raise ValueError('token is required')
+        require(token=token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -93,13 +94,12 @@ class ZoomToolSet:
         """
         if status is not None and status not in {'active', 'inactive', 'pending'}:
             raise ValueError('status must be active/inactive/pending')
-        params: dict[str, Any] = {'page_size': page_size}
-        if status is not None:
-            params['status'] = status
-        if page_number is not None:
-            params['page_number'] = page_number
-        if next_page_token is not None:
-            params['next_page_token'] = next_page_token
+        params: dict[str, Any] = {
+            'page_size': page_size,
+            **without_none(
+                {'status': status, 'page_number': page_number, 'next_page_token': next_page_token}
+            ),
+        }
         return self._client.get('/v2/users', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -107,7 +107,7 @@ class ZoomToolSet:
         """Return a Zoom user. ``"me"`` returns the current user."""
         if not user_id:
             raise ValueError('user_id must be a non-empty string')
-        return self._client.get(f'/v2/users/{user_id}').json()
+        return self._client.get(f'/v2/users/{segment(user_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_user(
@@ -124,11 +124,11 @@ class ZoomToolSet:
             raise ValueError('invalid action')
         if not email:
             raise ValueError('email must be a non-empty string')
-        user_info: dict[str, Any] = {'email': email, 'type': user_type}
-        if first_name is not None:
-            user_info['first_name'] = first_name
-        if last_name is not None:
-            user_info['last_name'] = last_name
+        user_info: dict[str, Any] = {
+            'email': email,
+            'type': user_type,
+            **without_none({'first_name': first_name, 'last_name': last_name}),
+        }
         return self._client.post(
             '/v2/users',
             json={'action': action, 'user_info': user_info},
@@ -146,7 +146,7 @@ class ZoomToolSet:
             raise ValueError('user_id must be a non-empty string')
         if action not in {'disassociate', 'delete'}:
             raise ValueError('action must be disassociate or delete')
-        self._client.delete(f'/v2/users/{user_id}', params={'action': action})
+        self._client.delete(f'/v2/users/{segment(user_id)}', params={'action': action})
         return {'id': user_id, 'deleted': True, 'action': action}
 
     # MARK: - Meetings
@@ -181,7 +181,7 @@ class ZoomToolSet:
         if next_page_token is not None:
             params['next_page_token'] = next_page_token
         payload: dict[str, Any] = self._client.get(
-            f'/v2/users/{user_id}/meetings', params=params
+            f'/v2/users/{segment(user_id)}/meetings', params=params
         ).json()
         if not include_metadata:
             return payload
@@ -219,7 +219,7 @@ class ZoomToolSet:
         from :meth:`list_meetings` (with ``include_ids=True``).
         """
         resolved = self._resolve_meeting_id(meeting_id)
-        return self._client.get(f'/v2/meetings/{resolved}').json()
+        return self._client.get(f'/v2/meetings/{segment(resolved)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_meeting(
@@ -243,20 +243,21 @@ class ZoomToolSet:
         """
         if not topic:
             raise ValueError('topic must be a non-empty string')
-        body: dict[str, Any] = {'topic': topic, 'type': type}
-        if start_time is not None:
-            body['start_time'] = start_time
-        if duration is not None:
-            body['duration'] = duration
-        if timezone is not None:
-            body['timezone'] = timezone
-        if agenda is not None:
-            body['agenda'] = agenda
-        if password is not None:
-            body['password'] = password
-        if settings is not None:
-            body['settings'] = settings
-        return self._client.post(f'/v2/users/{user_id}/meetings', json=body).json()
+        body: dict[str, Any] = {
+            'topic': topic,
+            'type': type,
+            **without_none(
+                {
+                    'start_time': start_time,
+                    'duration': duration,
+                    'timezone': timezone,
+                    'agenda': agenda,
+                    'password': password,
+                    'settings': settings,
+                }
+            ),
+        }
+        return self._client.post(f'/v2/users/{segment(user_id)}/meetings', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_meeting(self, meeting_id: Any, fields: dict[str, Any]) -> dict[str, Any]:
@@ -267,7 +268,7 @@ class ZoomToolSet:
         resolved = self._resolve_meeting_id(meeting_id)
         if not fields:
             raise ValueError('fields must be a non-empty dict')
-        response = self._client.patch(f'/v2/meetings/{resolved}', json=fields)
+        response = self._client.patch(f'/v2/meetings/{segment(resolved)}', json=fields)
         return {'id': resolved, 'updated': True, 'status': response.status}
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -285,7 +286,7 @@ class ZoomToolSet:
         """
         resolved = self._resolve_meeting_id(meeting_id)
         self._client.delete(
-            f'/v2/meetings/{resolved}',
+            f'/v2/meetings/{segment(resolved)}',
             params={
                 'schedule_for_reminder': str(schedule_for_reminder).lower(),
                 'cancel_meeting_reminder': str(cancel_meeting_reminder).lower(),
@@ -307,7 +308,7 @@ class ZoomToolSet:
         if next_page_token is not None:
             params['next_page_token'] = next_page_token
         return self._client.get(
-            f'/v2/report/meetings/{resolved}/participants',
+            f'/v2/report/meetings/{segment(resolved)}/participants',
             params=params,
         ).json()
 
@@ -325,7 +326,7 @@ class ZoomToolSet:
         if status is not None:
             params['status'] = status
         return self._client.get(
-            f'/v2/meetings/{resolved}/registrants',
+            f'/v2/meetings/{segment(resolved)}/registrants',
             params=params,
         ).json()
 
@@ -340,14 +341,14 @@ class ZoomToolSet:
     ) -> dict[str, Any]:
         """List webinars owned by a user."""
         return self._client.get(
-            f'/v2/users/{user_id}/webinars',
+            f'/v2/users/{segment(user_id)}/webinars',
             params={'page_size': page_size},
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_webinar(self, webinar_id: str | int) -> dict[str, Any]:
         """Return one webinar by ID."""
-        return self._client.get(f'/v2/webinars/{webinar_id}').json()
+        return self._client.get(f'/v2/webinars/{segment(webinar_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_webinar(
@@ -364,16 +365,19 @@ class ZoomToolSet:
         """Create a webinar."""
         if not topic:
             raise ValueError('topic must be a non-empty string')
-        body: dict[str, Any] = {'topic': topic, 'type': type}
-        if start_time is not None:
-            body['start_time'] = start_time
-        if duration is not None:
-            body['duration'] = duration
-        if timezone is not None:
-            body['timezone'] = timezone
-        if agenda is not None:
-            body['agenda'] = agenda
-        return self._client.post(f'/v2/users/{user_id}/webinars', json=body).json()
+        body: dict[str, Any] = {
+            'topic': topic,
+            'type': type,
+            **without_none(
+                {
+                    'start_time': start_time,
+                    'duration': duration,
+                    'timezone': timezone,
+                    'agenda': agenda,
+                }
+            ),
+        }
+        return self._client.post(f'/v2/users/{segment(user_id)}/webinars', json=body).json()
 
     # MARK: - Recordings
 
@@ -388,20 +392,17 @@ class ZoomToolSet:
         next_page_token: str | None = None,
     ) -> dict[str, Any]:
         """List cloud recordings for a user."""
-        params: dict[str, Any] = {'page_size': page_size}
-        if from_date is not None:
-            params['from'] = from_date
-        if to_date is not None:
-            params['to'] = to_date
-        if next_page_token is not None:
-            params['next_page_token'] = next_page_token
-        return self._client.get(f'/v2/users/{user_id}/recordings', params=params).json()
+        params: dict[str, Any] = {
+            'page_size': page_size,
+            **without_none({'from': from_date, 'to': to_date, 'next_page_token': next_page_token}),
+        }
+        return self._client.get(f'/v2/users/{segment(user_id)}/recordings', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def get_meeting_recordings(self, meeting_id: Any) -> dict[str, Any]:
         """Return recordings for a single meeting."""
         resolved = self._resolve_meeting_id(meeting_id)
-        return self._client.get(f'/v2/meetings/{resolved}/recordings').json()
+        return self._client.get(f'/v2/meetings/{segment(resolved)}/recordings').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_meeting_recordings(
@@ -420,7 +421,7 @@ class ZoomToolSet:
         if action not in {'trash', 'delete'}:
             raise ValueError('action must be trash or delete')
         self._client.delete(
-            f'/v2/meetings/{resolved}/recordings',
+            f'/v2/meetings/{segment(resolved)}/recordings',
             params={'action': action},
         )
         return {'id': resolved, 'deleted': True, 'action': action}

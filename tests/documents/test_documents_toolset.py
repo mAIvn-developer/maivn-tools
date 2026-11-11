@@ -21,6 +21,7 @@ from pydantic import TypeAdapter, ValidationError
 import maivn_tools
 from maivn_tools.connectors.documents import toolset as documents_module
 from maivn_tools.connectors.documents.models import (
+    BlockPlacement,
     CompositionContent,
     DocumentBlock,
     DocumentHandle,
@@ -44,6 +45,16 @@ def _compose_rich_document(
     documents: maivn_tools.DocumentsToolSet,
     filename: str,
 ) -> DocumentHandle:
+    doc, blocks = _compose_rich_sources(documents, filename)
+    for block_id, block in blocks:
+        documents.put_block(doc, block_id, block, {'anchor': 'end'})
+    return doc
+
+
+def _compose_rich_sources(
+    documents: maivn_tools.DocumentsToolSet,
+    filename: str,
+) -> tuple[DocumentHandle, list[tuple[str, DocumentBlock]]]:
     doc = documents.create_document(filename)
     authored: list[tuple[str, CompositionContent]] = [
         ('title', {'kind': 'text', 'text': 'Artifact Toolsets'}),
@@ -69,9 +80,7 @@ def _compose_rich_document(
         ('table', {'type': 'table', 'composition': references['table']}),
         ('page-break', {'type': 'page_break'}),
     ]
-    for block_id, block in blocks:
-        documents.put_block(doc, block_id, block, {'anchor': 'end'})
-    return doc
+    return doc, blocks
 
 
 def test_documents_toolset_is_a_public_toolset() -> None:
@@ -541,3 +550,152 @@ def test_document_placement_schema_accepts_heading_and_page_break() -> None:
         'composition': {'document_id': 'doc', 'composition_id': 'c'},
     }
     assert adapter.validate_python(heading) == heading
+
+
+def test_put_blocks_is_published_with_the_put_block_placement_schema(tmp_path: Path) -> None:
+    tools = Agent(name='documents-batch', api_key='test-key').add_toolset(
+        maivn_tools.DocumentsToolSet(tmp_path)
+    )
+    by_name = {tool.name: tool for tool in tools}
+    put_block = by_name['DOCUMENTS_put_block'].input_schema
+    put_blocks = by_name['DOCUMENTS_put_blocks'].input_schema
+
+    assert put_blocks['required'] == ['doc', 'placements']
+    assert put_blocks['properties']['placements']['items'] == {'$ref': '#/$defs/BlockPlacement'}
+    item = put_blocks['$defs']['BlockPlacement']
+    assert item['required'] == ['block_id', 'block', 'position']
+    assert item['properties']['block']['anyOf'] == put_block['properties']['block']['anyOf']
+    for name in ('DocumentContentBlock', 'DocumentHeadingBlock', 'DocumentPageBreak'):
+        assert put_blocks['$defs'][name] == put_block['$defs'][name]
+
+
+def test_put_blocks_batch_matches_sequential_put_block_byte_for_byte(tmp_path: Path) -> None:
+    sequential = maivn_tools.DocumentsToolSet(tmp_path / 'sequential')
+    batched = maivn_tools.DocumentsToolSet(tmp_path / 'batched')
+    sequential_doc = _compose_rich_document(sequential, 'same.docx')
+    batched_doc, blocks = _compose_rich_sources(batched, 'same.docx')
+    # Chained anchors only resolve if the batch applies placements in list order.
+    placements: list[BlockPlacement] = [
+        {
+            'block_id': block_id,
+            'block': block,
+            'position': (
+                {'anchor': 'after', 'block_id': blocks[index - 1][0]}
+                if index
+                else {'anchor': 'end'}
+            ),
+        }
+        for index, (block_id, block) in enumerate(blocks)
+    ]
+
+    result = batched.put_blocks(batched_doc, placements)
+
+    assert result['blocks'] == [{'block_id': block_id, 'created': True} for block_id, _ in blocks]
+    left = sequential.read_document(sequential_doc)['outline']
+    right = batched.read_document(batched_doc)['outline']
+    placed = [[(entry['block_id'], entry['block']) for entry in side] for side in (left, right)]
+    assert json.dumps(placed[0]).replace(sequential_doc['document_id'], 'doc') == json.dumps(
+        placed[1]
+    ).replace(batched_doc['document_id'], 'doc')
+    left_file = sequential.render_document(sequential_doc)
+    right_file = batched.render_document(batched_doc)
+    assert left_file.sha256 == right_file.sha256
+    assert Path(left_file.path).read_bytes() == Path(right_file.path).read_bytes()
+
+
+def test_put_blocks_applies_revisions_in_order_and_is_all_or_nothing(tmp_path: Path) -> None:
+    documents = maivn_tools.DocumentsToolSet(tmp_path)
+    doc = documents.create_document('batch.docx')
+    first = documents.compose_artifact(doc, 'first', {'kind': 'text', 'text': 'First.'})
+    second = documents.compose_artifact(doc, 'second', {'kind': 'text', 'text': 'Second.'})
+    items = documents.compose_artifact(doc, 'items', {'kind': 'list', 'items': ['One']})
+
+    result = documents.put_blocks(
+        doc,
+        [
+            {
+                'block_id': 'b',
+                'block': {'type': 'paragraph', 'composition': second},
+                'position': {'anchor': 'end'},
+            },
+            {
+                'block_id': 'a',
+                'block': {'type': 'paragraph', 'composition': first},
+                'position': {'anchor': 'before', 'block_id': 'b'},
+            },
+            {
+                'block_id': 'b',
+                'block': {'type': 'paragraph', 'composition': first},
+                'position': {'anchor': 'end'},
+            },
+        ],
+    )
+
+    assert result['blocks'] == [
+        {'block_id': 'b', 'created': True},
+        {'block_id': 'a', 'created': True},
+        {'block_id': 'b', 'created': False},
+    ]
+    before = documents.read_document(doc)
+    assert [entry['block_id'] for entry in before['outline']] == ['a', 'b']
+
+    with pytest.raises(ValueError, match='requires a text composition'):
+        documents.put_blocks(
+            doc,
+            [
+                {
+                    'block_id': 'c',
+                    'block': {'type': 'paragraph', 'composition': second},
+                    'position': {'anchor': 'end'},
+                },
+                {
+                    'block_id': 'd',
+                    'block': {'type': 'paragraph', 'composition': items},
+                    'position': {'anchor': 'end'},
+                },
+            ],
+        )
+    with pytest.raises(ValueError, match="unknown block_id 'missing'"):
+        documents.put_blocks(
+            doc,
+            [
+                {
+                    'block_id': 'c',
+                    'block': {'type': 'page_break'},
+                    'position': {'anchor': 'after', 'block_id': 'missing'},
+                },
+            ],
+        )
+    assert documents.read_document(doc) == before
+
+
+def test_put_blocks_refuses_inline_content_with_honest_dependency_error(tmp_path: Path) -> None:
+    documents = maivn_tools.DocumentsToolSet(tmp_path)
+    doc = documents.create_document('report.docx')
+    title = documents.compose_artifact(doc, 'title', {'kind': 'text', 'text': 'Title'})
+
+    with pytest.raises(
+        maivn_tools.CompositionDependencyError,
+        match=r"argument 'placements\[1\]\.block\.composition'.*DOCUMENTS_compose_artifact",
+    ):
+        documents.put_blocks(
+            doc,
+            [
+                {
+                    'block_id': 'title',
+                    'block': {'type': 'title', 'composition': title},
+                    'position': {'anchor': 'end'},
+                },
+                cast(
+                    'BlockPlacement',
+                    {
+                        'block_id': 'intro',
+                        'block': {'type': 'paragraph', 'composition': 'inline prose'},
+                        'position': {'anchor': 'end'},
+                    },
+                ),
+            ],
+        )
+    with pytest.raises(ValueError, match='non-empty list'):
+        documents.put_blocks(doc, [])
+    assert documents.read_document(doc)['outline'] == []

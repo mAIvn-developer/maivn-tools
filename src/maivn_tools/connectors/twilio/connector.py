@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from typing import Any, cast
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from maivn import tool_output, toolify, toolset
 
@@ -14,7 +14,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_MESSAGES_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='twilio')
@@ -49,10 +51,9 @@ class TwilioToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not account_sid or not auth_token:
-            raise ValueError('account_sid and auth_token are required')
+        require(account_sid=account_sid, auth_token=auth_token)
         self.connection = connection
-        self._account_sid = account_sid
+        self._account_sid = segment(account_sid)
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
             auth=BasicAuth(account_sid, auth_token),
@@ -130,21 +131,22 @@ class TwilioToolSet:
         (``body``) with the user before calling. Returns the Twilio
         message resource (``sid``, ``status``, ``date_created``).
         """
-        if not to:
-            raise ValueError('to is required')
+        require(to=to)
         if not body and not media_url:
             raise ValueError('body or media_url is required')
         if not from_ and not messaging_service_sid:
             raise ValueError('from_ or messaging_service_sid is required')
-        payload: dict[str, Any] = {'To': to}
-        if body is not None:
-            payload['Body'] = body
-        if from_ is not None:
-            payload['From'] = from_
-        if messaging_service_sid is not None:
-            payload['MessagingServiceSid'] = messaging_service_sid
-        if media_url is not None:
-            payload['MediaUrl'] = media_url
+        payload: dict[str, Any] = {
+            'To': to,
+            **without_none(
+                {
+                    'Body': body,
+                    'From': from_,
+                    'MessagingServiceSid': messaging_service_sid,
+                    'MediaUrl': media_url,
+                }
+            ),
+        }
         return self._form_post(
             self._client,
             f'/2010-04-01/Accounts/{self._account_sid}/Messages.json',
@@ -170,13 +172,10 @@ class TwilioToolSet:
         """
         if page_size < 1 or page_size > 1000:
             raise ValueError('page_size must be between 1 and 1000')
-        params: dict[str, Any] = {'PageSize': page_size}
-        if date_sent is not None:
-            params['DateSent'] = date_sent
-        if from_ is not None:
-            params['From'] = from_
-        if to is not None:
-            params['To'] = to
+        params: dict[str, Any] = {
+            'PageSize': page_size,
+            **without_none({'DateSent': date_sent, 'From': from_, 'To': to}),
+        }
         raw = self._client.get(
             f'/2010-04-01/Accounts/{self._account_sid}/Messages.json',
             params=params,
@@ -206,10 +205,9 @@ class TwilioToolSet:
         Returns the raw Twilio message resource — full body, status,
         delivery timestamps, and price.
         """
-        if not message_sid:
-            raise ValueError('message_sid is required')
+        require(message_sid=message_sid)
         return self._client.get(
-            f'/2010-04-01/Accounts/{self._account_sid}/Messages/{message_sid}.json'
+            f'/2010-04-01/Accounts/{self._account_sid}/Messages/{segment(message_sid)}.json'
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
@@ -227,8 +225,7 @@ class TwilioToolSet:
         Confirm the recipient with the user before calling.
         ``channel`` is sms / call / email / whatsapp.
         """
-        if not service_sid or not to:
-            raise ValueError('service_sid and to are required')
+        require(service_sid=service_sid, to=to)
         if channel not in {'sms', 'call', 'email', 'whatsapp'}:
             raise ValueError('channel must be sms/call/email/whatsapp')
         payload: dict[str, Any] = {'To': to, 'Channel': channel}
@@ -236,7 +233,7 @@ class TwilioToolSet:
             payload['CustomMessage'] = custom_message
         return self._form_post(
             self._verify_client,
-            f'/v2/Services/{service_sid}/Verifications',
+            f'/v2/Services/{segment(service_sid)}/Verifications',
             payload,
         )
 
@@ -253,11 +250,10 @@ class TwilioToolSet:
         Returns the Twilio verification-check resource. ``status`` will
         be ``approved`` on success.
         """
-        if not service_sid or not to or not code:
-            raise ValueError('service_sid, to, and code are required')
+        require(service_sid=service_sid, to=to, code=code)
         return self._form_post(
             self._verify_client,
-            f'/v2/Services/{service_sid}/VerificationCheck',
+            f'/v2/Services/{segment(service_sid)}/VerificationCheck',
             {'To': to, 'Code': code},
         )
 
@@ -276,15 +272,14 @@ class TwilioToolSet:
         recipient with the user before calling. Provide exactly one of
         ``url`` (TwiML over HTTP) or ``twiml`` (inline TwiML).
         """
-        if not to or not from_:
-            raise ValueError('to and from_ are required')
+        require(to=to, from_=from_)
         if (url is None) == (twiml is None):
             raise ValueError('Provide exactly one of url or twiml')
-        payload: dict[str, Any] = {'To': to, 'From': from_}
-        if url is not None:
-            payload['Url'] = url
-        if twiml is not None:
-            payload['Twiml'] = twiml
+        payload: dict[str, Any] = {
+            'To': to,
+            'From': from_,
+            **without_none({'Url': url, 'Twiml': twiml}),
+        }
         return self._form_post(
             self._client,
             f'/2010-04-01/Accounts/{self._account_sid}/Calls.json',
@@ -303,12 +298,11 @@ class TwilioToolSet:
         Returns the raw Twilio lookup payload — carrier, line type, country.
         Useful for validating a number before send_message or make_call.
         """
-        if not phone_number:
-            raise ValueError('phone_number is required')
+        require(phone_number=phone_number)
         params: dict[str, Any] = {}
         if fields is not None:
             params['Fields'] = ','.join(fields)
         return self._lookup_client.get(
-            f'/v2/PhoneNumbers/{quote(phone_number, safe="+")}',
+            f'/v2/PhoneNumbers/{segment(phone_number)}',
             params=params or None,
         ).json()

@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_REPLIES_OUTPUT, LIST_THREADS_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='threads')
@@ -53,10 +55,9 @@ class ThreadsToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
-        self._version = graph_version
+        self._version = segment(graph_version)
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
             auth=ApiKeyAuth(access_token, query_param='access_token'),
@@ -146,8 +147,7 @@ class ThreadsToolSet:
         Raw thread IDs are omitted unless ``include_ids=True``. Set
         ``include_metadata=False`` for the raw Graph response.
         """
-        if not user_id:
-            raise ValueError('user_id is required')
+        require(user_id=user_id)
         params: dict[str, Any] = {'limit': limit}
         merged_fields = list(fields) if fields else []
         if include_metadata:
@@ -156,14 +156,9 @@ class ThreadsToolSet:
                     merged_fields.append(needed)
         if merged_fields:
             params['fields'] = ','.join(merged_fields)
-        if after is not None:
-            params['after'] = after
-        if since is not None:
-            params['since'] = since
-        if until is not None:
-            params['until'] = until
+        params.update(without_none({'after': after, 'since': since, 'until': until}))
         payload: dict[str, Any] = self._client.get(
-            self._path(f'/{user_id}/threads'), params=params
+            self._path(f'/{segment(user_id)}/threads'), params=params
         ).json()
         if not include_metadata:
             return payload
@@ -192,12 +187,11 @@ class ThreadsToolSet:
         ``list_threads(include_ids=True)`` when you need full thread
         details.
         """
-        if not media_id:
-            raise ValueError('media_id is required')
+        require(media_id=media_id)
         params: dict[str, Any] = {}
         if fields is not None:
             params['fields'] = ','.join(fields)
-        return self._client.get(self._path(f'/{media_id}'), params=params or None).json()
+        return self._client.get(self._path(f'/{segment(media_id)}'), params=params or None).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_media_container(
@@ -217,8 +211,7 @@ class ThreadsToolSet:
         :meth:`publish_media`. ``media_type`` must be ``TEXT``, ``IMAGE``,
         ``VIDEO``, or ``CAROUSEL``.
         """
-        if not user_id:
-            raise ValueError('user_id is required')
+        require(user_id=user_id)
         if media_type not in {'TEXT', 'IMAGE', 'VIDEO', 'CAROUSEL'}:
             raise ValueError('media_type must be TEXT/IMAGE/VIDEO/CAROUSEL')
         if media_type == 'IMAGE' and not image_url:
@@ -227,18 +220,20 @@ class ThreadsToolSet:
             raise ValueError('video_url is required for VIDEO media')
         if media_type == 'CAROUSEL' and not children:
             raise ValueError('children is required for CAROUSEL media')
-        body: dict[str, Any] = {'media_type': media_type}
-        if text is not None:
-            body['text'] = text
-        if image_url is not None:
-            body['image_url'] = image_url
-        if video_url is not None:
-            body['video_url'] = video_url
-        if reply_to_id is not None:
-            body['reply_to_id'] = reply_to_id
+        body: dict[str, Any] = {
+            'media_type': media_type,
+            **without_none(
+                {
+                    'text': text,
+                    'image_url': image_url,
+                    'video_url': video_url,
+                    'reply_to_id': reply_to_id,
+                }
+            ),
+        }
         if children is not None:
             body['children'] = ','.join(children)
-        return self._client.post(self._path(f'/{user_id}/threads'), params=body).json()
+        return self._client.post(self._path(f'/{segment(user_id)}/threads'), params=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def publish_media(self, *, user_id: str, creation_id: str) -> dict[str, Any]:
@@ -247,10 +242,9 @@ class ThreadsToolSet:
         Returns the new thread media resource (``id``). Confirm with the
         user before calling — this posts publicly.
         """
-        if not user_id or not creation_id:
-            raise ValueError('user_id and creation_id are required')
+        require(user_id=user_id, creation_id=creation_id)
         return self._client.post(
-            self._path(f'/{user_id}/threads_publish'),
+            self._path(f'/{segment(user_id)}/threads_publish'),
             params={'creation_id': creation_id},
         ).json()
 
@@ -261,10 +255,9 @@ class ThreadsToolSet:
         Returns ``{"status": "FINISHED" | ..., "error_message": ...}``.
         Poll until status is terminal before calling ``publish_media``.
         """
-        if not container_id:
-            raise ValueError('container_id is required')
+        require(container_id=container_id)
         return self._client.get(
-            self._path(f'/{container_id}'),
+            self._path(f'/{segment(container_id)}'),
             params={'fields': 'status,error_message'},
         ).json()
 
@@ -286,8 +279,7 @@ class ThreadsToolSet:
         are omitted unless ``include_ids=True``. Set
         ``include_metadata=False`` for the raw Graph response.
         """
-        if not media_id:
-            raise ValueError('media_id is required')
+        require(media_id=media_id)
         params: dict[str, Any] = {'reverse': str(reverse).lower()}
         merged_fields = list(fields) if fields else []
         if include_metadata:
@@ -297,7 +289,7 @@ class ThreadsToolSet:
         if merged_fields:
             params['fields'] = ','.join(merged_fields)
         payload: dict[str, Any] = self._client.get(
-            self._path(f'/{media_id}/replies'), params=params
+            self._path(f'/{segment(media_id)}/replies'), params=params
         ).json()
         if not include_metadata:
             return payload
@@ -320,10 +312,9 @@ class ThreadsToolSet:
         Pass ``hide=False`` to unhide. Less destructive than deletion —
         the reply still exists, just hidden from public view.
         """
-        if not reply_id:
-            raise ValueError('reply_id is required')
+        require(reply_id=reply_id)
         return self._client.post(
-            self._path(f'/{reply_id}/manage_reply'),
+            self._path(f'/{segment(reply_id)}/manage_reply'),
             params={'hide': str(hide).lower()},
         ).json()
 
@@ -339,10 +330,9 @@ class ThreadsToolSet:
         Returns the raw Graph insights response. ``metric`` is the list
         of insight names (e.g. ``["views", "likes", "replies"]``).
         """
-        if not media_id or not metric:
-            raise ValueError('media_id and metric are required')
+        require(media_id=media_id, metric=metric)
         return self._client.get(
-            self._path(f'/{media_id}/insights'),
+            self._path(f'/{segment(media_id)}/insights'),
             params={'metric': ','.join(metric)},
         ).json()
 
@@ -362,11 +352,11 @@ class ThreadsToolSet:
         ``since`` and ``until`` must be Unix timestamps (epoch seconds,
         earliest allowed 1712991600), not ISO-8601 dates.
         """
-        if not user_id or not metric:
-            raise ValueError('user_id and metric are required')
-        params: dict[str, Any] = {'metric': ','.join(metric)}
-        if since is not None:
-            params['since'] = since
-        if until is not None:
-            params['until'] = until
-        return self._client.get(self._path(f'/{user_id}/threads_insights'), params=params).json()
+        require(user_id=user_id, metric=metric)
+        params: dict[str, Any] = {
+            'metric': ','.join(metric),
+            **without_none({'since': since, 'until': until}),
+        }
+        return self._client.get(
+            self._path(f'/{segment(user_id)}/threads_insights'), params=params
+        ).json()

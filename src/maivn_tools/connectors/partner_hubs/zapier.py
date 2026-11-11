@@ -70,7 +70,10 @@ class ZapierConnector:
     ) -> None:
         self.connection = connection
         self._webhook_urls = dict(webhook_urls or {})
-        self._webhook_client = HttpClient(transport=transport)
+        # Catch-hook URLs are bearer secrets: never echo them in an error.
+        self._webhook_client = HttpClient(
+            transport=transport, redact=tuple(self._webhook_urls.values())
+        )
 
     def tools(self) -> list[Any]:
         out: list[Any] = []
@@ -88,13 +91,14 @@ class ZapierConnector:
             # ``__doc__``).
             body = payload or {}
             response = self._webhook_client.post(url, json=body)
-            return {'status': response.status, 'url': url, 'delivered': True}
+            # The catch-hook URL is a bearer secret: report the webhook's name, not its URL.
+            return {'status': response.status, 'webhook': name, 'delivered': True}
 
         trigger.__name__ = f'trigger_{name}'
         trigger.__qualname__ = trigger.__name__
         trigger.__doc__ = (
             f'Trigger the {name!r} Zapier webhook by POSTing the payload.\n\n'
-            f'Returns ``{{"status": <http_status>, "url": <webhook_url>, '
+            f'Returns ``{{"status": <http_status>, "webhook": {name!r}, '
             f'"delivered": True}}``. ``payload`` is the JSON body sent to '
             f'the Zap; pass ``None`` to send an empty object. Use this when '
             f'the user asks to fire the {name!r} Zap. The Zap definition '

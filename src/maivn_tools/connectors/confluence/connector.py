@@ -13,7 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_CONTENT_OUTPUT, SEARCH_CONTENT_OUTPUT, SEARCH_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='confluence')
@@ -61,12 +63,9 @@ class ConfluenceToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not base_url:
-            raise ValueError('base_url is required')
-        if not email:
-            raise ValueError('email is required')
-        if not api_token:
-            raise ValueError('api_token is required')
+        require(base_url=base_url)
+        require(email=email)
+        require(api_token=api_token)
         self.connection = connection
         site = base_url.rstrip('/')
         if not site.endswith('/wiki'):
@@ -119,13 +118,11 @@ class ConfluenceToolSet:
         """
         if limit < 1 or limit > 250:
             raise ValueError('limit must be between 1 and 250')
-        params: dict[str, Any] = {'start': start, 'limit': limit}
-        if space_key is not None:
-            params['spaceKey'] = space_key
-        if type is not None:
-            params['type'] = type
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = {
+            'start': start,
+            'limit': limit,
+            **without_none({'spaceKey': space_key, 'type': type, 'status': status}),
+        }
         return self._client.get('/rest/api/space', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -133,7 +130,7 @@ class ConfluenceToolSet:
         """Return one space by key."""
         if not space_key:
             raise ValueError('space_key must be a non-empty string')
-        return self._client.get(f'/rest/api/space/{space_key}').json()
+        return self._client.get(f'/rest/api/space/{segment(space_key)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_space(
@@ -145,8 +142,7 @@ class ConfluenceToolSet:
         private: bool = False,
     ) -> dict[str, Any]:
         """Create a new space."""
-        if not key or not name:
-            raise ValueError('key and name are required')
+        require(key=key, name=name)
         payload: dict[str, Any] = {'key': key, 'name': name}
         if description is not None:
             payload['description'] = {'plain': {'value': description, 'representation': 'plain'}}
@@ -163,7 +159,7 @@ class ConfluenceToolSet:
         """
         if not space_key:
             raise ValueError('space_key must be a non-empty string')
-        return self._client.delete(f'/rest/api/space/{space_key}').json()
+        return self._client.delete(f'/rest/api/space/{segment(space_key)}').json()
 
     # MARK: - Content (pages and blog posts)
 
@@ -193,15 +189,14 @@ class ConfluenceToolSet:
         """
         if type not in {'page', 'blogpost', 'comment', 'attachment'}:
             raise ValueError('type must be page/blogpost/comment/attachment')
-        params: dict[str, Any] = {'type': type, 'start': start, 'limit': limit}
-        if space_key is not None:
-            params['spaceKey'] = space_key
-        if title is not None:
-            params['title'] = title
-        if status is not None:
-            params['status'] = status
-        if expand is not None:
-            params['expand'] = expand
+        params: dict[str, Any] = {
+            'type': type,
+            'start': start,
+            'limit': limit,
+            **without_none(
+                {'spaceKey': space_key, 'title': title, 'status': status, 'expand': expand}
+            ),
+        }
         response = self._client.get('/rest/api/content', params=params).json()
         if not include_metadata:
             return response
@@ -222,13 +217,9 @@ class ConfluenceToolSet:
         a list of such dicts.
         """
         resolved = self._extract_content_id(content_id)
-        params: dict[str, Any] = {}
-        if expand is not None:
-            params['expand'] = expand
-        if version is not None:
-            params['version'] = version
+        params: dict[str, Any] = without_none({'expand': expand, 'version': version})
         return self._client.get(
-            f'/rest/api/content/{resolved}',
+            f'/rest/api/content/{segment(resolved)}',
             params=params or None,
         ).json()
 
@@ -246,8 +237,7 @@ class ConfluenceToolSet:
 
         Returns the new page resource (``id``, ``title``, ``_links.webui``).
         """
-        if not space_key or not title or not body:
-            raise ValueError('space_key, title, and body are required')
+        require(space_key=space_key, title=title, body=body)
         if representation not in {'storage', 'wiki', 'view'}:
             raise ValueError('representation must be storage/wiki/view')
         payload: dict[str, Any] = {
@@ -279,8 +269,7 @@ class ConfluenceToolSet:
         ``version`` is the new version number (previous + 1).
         """
         resolved = self._extract_content_id(content_id)
-        if not title or not body:
-            raise ValueError('title and body are required')
+        require(title=title, body=body)
         payload: dict[str, Any] = {
             'id': resolved,
             'type': 'page',
@@ -290,7 +279,7 @@ class ConfluenceToolSet:
                 representation: {'value': body, 'representation': representation},
             },
         }
-        return self._client.put(f'/rest/api/content/{resolved}', json=payload).json()
+        return self._client.put(f'/rest/api/content/{segment(resolved)}', json=payload).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_content(self, content_id: Any) -> dict[str, Any]:
@@ -301,7 +290,7 @@ class ConfluenceToolSet:
         from :meth:`list_content`/:meth:`search`/:meth:`get_content`.
         """
         resolved = self._extract_content_id(content_id)
-        response = self._client.delete(f'/rest/api/content/{resolved}')
+        response = self._client.delete(f'/rest/api/content/{segment(resolved)}')
         return {'id': resolved, 'deleted': True, 'status': response.status}
 
     # MARK: - Children, versions, labels
@@ -326,7 +315,7 @@ class ConfluenceToolSet:
         if expand is not None:
             params['expand'] = expand
         return self._client.get(
-            f'/rest/api/content/{resolved}/child/{type}',
+            f'/rest/api/content/{segment(resolved)}/child/{segment(type)}',
             params=params,
         ).json()
 
@@ -345,7 +334,7 @@ class ConfluenceToolSet:
         """
         resolved = self._extract_content_id(content_id)
         return self._client.get(
-            f'/rest/api/content/{resolved}/version',
+            f'/rest/api/content/{segment(resolved)}/version',
             params={'start': start, 'limit': limit},
         ).json()
 
@@ -364,7 +353,7 @@ class ConfluenceToolSet:
         """
         resolved = self._extract_content_id(content_id)
         return self._client.get(
-            f'/rest/api/content/{resolved}/label',
+            f'/rest/api/content/{segment(resolved)}/label',
             params={'start': start, 'limit': limit},
         ).json()
 
@@ -379,7 +368,7 @@ class ConfluenceToolSet:
         if not label:
             raise ValueError('label must be a non-empty string')
         return self._client.post(
-            f'/rest/api/content/{resolved}/label',
+            f'/rest/api/content/{segment(resolved)}/label',
             json=[{'prefix': prefix, 'name': label}],
         ).json()
 
@@ -393,7 +382,7 @@ class ConfluenceToolSet:
         if not label:
             raise ValueError('label must be a non-empty string')
         self._client.delete(
-            f'/rest/api/content/{resolved}/label',
+            f'/rest/api/content/{segment(resolved)}/label',
             params={'name': label},
         )
         return {'id': resolved, 'label': label, 'removed': True}
@@ -416,13 +405,13 @@ class ConfluenceToolSet:
         from :meth:`list_content`/:meth:`search`.
         """
         resolved = self._extract_content_id(content_id)
-        params: dict[str, Any] = {'start': start, 'limit': limit}
-        if location is not None:
-            params['location'] = location
-        if depth is not None:
-            params['depth'] = depth
+        params: dict[str, Any] = {
+            'start': start,
+            'limit': limit,
+            **without_none({'location': location, 'depth': depth}),
+        }
         return self._client.get(
-            f'/rest/api/content/{resolved}/child/comment',
+            f'/rest/api/content/{segment(resolved)}/child/comment',
             params=params,
         ).json()
 
@@ -524,13 +513,13 @@ class ConfluenceToolSet:
         from :meth:`list_content`/:meth:`search`.
         """
         resolved = self._extract_content_id(content_id)
-        params: dict[str, Any] = {'start': start, 'limit': limit}
-        if media_type is not None:
-            params['mediaType'] = media_type
-        if filename is not None:
-            params['filename'] = filename
+        params: dict[str, Any] = {
+            'start': start,
+            'limit': limit,
+            **without_none({'mediaType': media_type, 'filename': filename}),
+        }
         return self._client.get(
-            f'/rest/api/content/{resolved}/child/attachment',
+            f'/rest/api/content/{segment(resolved)}/child/attachment',
             params=params,
         ).json()
 

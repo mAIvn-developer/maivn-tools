@@ -23,45 +23,11 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._ids import select_id_from_value
 from .output_schemas import LIST_ORDERS_OUTPUT, LIST_POSITIONS_OUTPUT
 
 # MARK: Helpers
-
-
-def _select_id_from_value(
-    value: Any,
-    keys: tuple[str, ...],
-) -> str | None:
-    """Walk a dict/list/string structure and return the first matching ID."""
-    if isinstance(value, str):
-        text = value.strip()
-        return text or None
-    if isinstance(value, int) and not isinstance(value, bool):
-        if value == 0:
-            return None
-        return str(value)
-    if isinstance(value, dict):
-        mapping = cast(dict[Any, Any], value)
-        for key in keys:
-            candidate: Any = mapping.get(key)
-            resolved = _select_id_from_value(candidate, keys)
-            if resolved is not None:
-                return resolved
-        for nested in mapping.values():
-            nested_value: Any = nested
-            if isinstance(nested_value, dict | list | tuple):
-                resolved = _select_id_from_value(nested_value, keys)
-                if resolved is not None:
-                    return resolved
-        return None
-    if isinstance(value, list | tuple):
-        sequence = cast('list[Any] | tuple[Any, ...]', value)
-        for item in sequence:
-            item_value: Any = item
-            resolved = _select_id_from_value(item_value, keys)
-            if resolved is not None:
-                return resolved
-    return None
 
 
 @toolset(prefix='ibkr')
@@ -146,7 +112,7 @@ class InteractiveBrokersToolSet:
         if not account_id:
             raise ValueError('account_id must be a non-empty string')
         return self._client.get(
-            f'/v1/api/portfolio/{account_id}/summary',
+            f'/v1/api/portfolio/{segment(account_id)}/summary',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -175,7 +141,7 @@ class InteractiveBrokersToolSet:
         if not account_id:
             raise ValueError('account_id must be a non-empty string')
         payload: Any = self._client.get(
-            f'/v1/api/portfolio/{account_id}/positions/{page_id}',
+            f'/v1/api/portfolio/{segment(account_id)}/positions/{segment(page_id)}',
         ).json()
         if raw:
             return payload
@@ -269,7 +235,7 @@ class InteractiveBrokersToolSet:
         if not account_id or not orders:
             raise ValueError('account_id and orders must be non-empty')
         return self._client.post(
-            f'/v1/api/iserver/account/{account_id}/orders/whatif',
+            f'/v1/api/iserver/account/{segment(account_id)}/orders/whatif',
             json={'orders': orders},
         ).json()
 
@@ -287,7 +253,7 @@ class InteractiveBrokersToolSet:
         if not account_id or not orders:
             raise ValueError('account_id and orders must be non-empty')
         return self._client.post(
-            f'/v1/api/iserver/account/{account_id}/orders',
+            f'/v1/api/iserver/account/{segment(account_id)}/orders',
             json={'orders': orders},
         ).json()
 
@@ -300,11 +266,11 @@ class InteractiveBrokersToolSet:
         """
         if not account_id:
             raise ValueError('account_id must be a non-empty string')
-        order_id = _select_id_from_value(order, ('order_id', 'orderId', 'id'))
+        order_id = select_id_from_value(order, ('order_id', 'orderId', 'id'))
         if not order_id:
             raise ValueError('order must be an order id or order dict with an id')
         return self._client.delete(
-            f'/v1/api/iserver/account/{account_id}/order/{order_id}',
+            f'/v1/api/iserver/account/{segment(account_id)}/order/{segment(order_id)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

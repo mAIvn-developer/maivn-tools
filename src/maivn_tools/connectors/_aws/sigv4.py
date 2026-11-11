@@ -13,6 +13,7 @@ from typing import Any, cast
 
 from ...auth.base import AuthStrategy
 from ...core.metadata import AuthMode
+from ...runtime._payloads import require
 
 # MARK: Constants
 
@@ -51,8 +52,7 @@ class SigV4Auth(AuthStrategy):
         session_token: str | None = None,
         sign_payload: bool = True,
     ) -> None:
-        if not access_key or not secret_key or not region or not service:
-            raise ValueError('access_key, secret_key, region, and service are required')
+        require(access_key=access_key, secret_key=secret_key, region=region, service=service)
         self._access_key = access_key
         self._secret_key = secret_key
         self._region = region
@@ -70,7 +70,9 @@ class SigV4Auth(AuthStrategy):
         body: Any = request.get('data') or b''
         json_body: Any = request.get('json')
         if json_body is not None and not body:
-            body = _json.dumps(json_body, separators=(',', ':')).encode('utf-8')
+            # Exactly the bytes UrllibTransport sends (json.dumps defaults), so the
+            # signed payload hash matches the body AWS receives.
+            body = _json.dumps(json_body).encode('utf-8')
         if isinstance(body, str):
             body = body.encode('utf-8')
         elif body is None:
@@ -110,7 +112,9 @@ class SigV4Auth(AuthStrategy):
         canonical_headers = ''.join(f'{k}:{v}\n' for k, v in sortable)
         signed_headers = ';'.join(k for k, _ in sortable)
 
-        canonical_path = urllib.parse.quote(path, safe='/-_.~')
+        # The URL path is already percent-encoded once. AWS signs it encoded a second time
+        # for every service except S3, which signs the path exactly as sent.
+        canonical_path = path if self._service == 's3' else urllib.parse.quote(path, safe='/-_.~')
         canonical_request = '\n'.join(
             [
                 method,

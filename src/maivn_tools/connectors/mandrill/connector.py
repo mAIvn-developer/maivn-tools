@@ -18,6 +18,7 @@ from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
 from .output_schemas import LIST_TEMPLATES_OUTPUT
+from ...runtime._payloads import require, without_none
 
 # MARK: ToolSet
 
@@ -46,8 +47,7 @@ class MandrillToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._api_key = api_key
         self._client = HttpClient(
@@ -130,24 +130,21 @@ class MandrillToolSet:
             'from_email': from_email,
             'to': to,
             'subject': subject,
+            **without_none(
+                {
+                    'from_name': from_name,
+                    'html': html,
+                    'text': text,
+                    'attachments': attachments,
+                    'merge_vars': merge_vars,
+                    'tags': tags,
+                }
+            ),
         }
-        if from_name is not None:
-            message['from_name'] = from_name
-        if html is not None:
-            message['html'] = html
-        if text is not None:
-            message['text'] = text
-        if attachments is not None:
-            message['attachments'] = attachments
-        if merge_vars is not None:
-            message['merge_vars'] = merge_vars
-        if tags is not None:
-            message['tags'] = tags
-        body: dict[str, Any] = {'message': message}
-        if async_send is not None:
-            body['async'] = async_send
-        if send_at is not None:
-            body['send_at'] = send_at
+        body: dict[str, Any] = {
+            'message': message,
+            **without_none({'async': async_send, 'send_at': send_at}),
+        }
         return self._call('/api/1.0/messages/send', body)
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
@@ -229,17 +226,19 @@ class MandrillToolSet:
         """
         if not name:
             raise ValueError('name must be a non-empty string')
-        body: dict[str, Any] = {'name': name, 'publish': publish}
-        if from_email is not None:
-            body['from_email'] = from_email
-        if from_name is not None:
-            body['from_name'] = from_name
-        if subject is not None:
-            body['subject'] = subject
-        if code is not None:
-            body['code'] = code
-        if text is not None:
-            body['text'] = text
+        body: dict[str, Any] = {
+            'name': name,
+            'publish': publish,
+            **without_none(
+                {
+                    'from_email': from_email,
+                    'from_name': from_name,
+                    'subject': subject,
+                    'code': code,
+                    'text': text,
+                }
+            ),
+        }
         return self._call('/api/1.0/templates/add', body)
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)

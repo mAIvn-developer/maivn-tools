@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Helpers
 
@@ -73,8 +75,7 @@ class IterableToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -111,13 +112,8 @@ class IterableToolSet:
         body: dict[str, Any] = {
             'preferUserId': prefer_user_id,
             'mergeNestedObjects': merge_nested_objects,
+            **without_none({'email': email, 'userId': user_id, 'dataFields': data_fields}),
         }
-        if email is not None:
-            body['email'] = email
-        if user_id is not None:
-            body['userId'] = user_id
-        if data_fields is not None:
-            body['dataFields'] = data_fields
         return self._client.post('/api/users/update', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -127,8 +123,7 @@ class IterableToolSet:
         Returns ``{"user": {"email": ..., "dataFields": {...}, ...}}``.
         Use this before :meth:`update_user` to inspect existing fields.
         """
-        if not email:
-            raise ValueError('email is required')
+        require(email=email)
         return self._client.get('/api/users/getByEmail', params={'email': email}).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
@@ -141,9 +136,8 @@ class IterableToolSet:
         forget. Confirm with the user first. Returns the Iterable status
         response.
         """
-        if not email:
-            raise ValueError('email is required')
-        return self._client.delete(f'/api/users/{email}').json()
+        require(email=email)
+        return self._client.delete(f'/api/users/{segment(email)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def track_event(
@@ -161,19 +155,20 @@ class IterableToolSet:
         user-facing event label (e.g. ``"signed_up"``). ``created_at`` is
         a Unix timestamp in seconds; defaults to "now" server-side.
         """
-        if not event_name:
-            raise ValueError('event_name is required')
+        require(event_name=event_name)
         if not email and not user_id:
             raise ValueError('email or user_id is required')
-        body: dict[str, Any] = {'eventName': event_name}
-        if email is not None:
-            body['email'] = email
-        if user_id is not None:
-            body['userId'] = user_id
-        if data_fields is not None:
-            body['dataFields'] = data_fields
-        if created_at is not None:
-            body['createdAt'] = created_at
+        body: dict[str, Any] = {
+            'eventName': event_name,
+            **without_none(
+                {
+                    'email': email,
+                    'userId': user_id,
+                    'dataFields': data_fields,
+                    'createdAt': created_at,
+                }
+            ),
+        }
         return self._client.post('/api/events/track', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
@@ -192,13 +187,13 @@ class IterableToolSet:
         list of line items (each with ``id``, ``name``, ``price``,
         ``quantity``). ``total`` is the cart total.
         """
-        if not user or not items or not total:
-            raise ValueError('user, items, and total are required')
-        body: dict[str, Any] = {'user': user, 'items': items, 'total': total}
-        if created_at is not None:
-            body['createdAt'] = created_at
-        if data_fields is not None:
-            body['dataFields'] = data_fields
+        require(user=user, items=items, total=total)
+        body: dict[str, Any] = {
+            'user': user,
+            'items': items,
+            'total': total,
+            **without_none({'createdAt': created_at, 'dataFields': data_fields}),
+        }
         return self._client.post('/api/commerce/trackPurchase', json=body).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -328,11 +323,9 @@ class IterableToolSet:
         ``include_ids=True`` when a follow-up tool needs the raw
         ``template_id``.
         """
-        params: dict[str, Any] = {}
-        if template_type is not None:
-            params['templateType'] = template_type
-        if message_medium is not None:
-            params['messageMedium'] = message_medium
+        params: dict[str, Any] = without_none(
+            {'templateType': template_type, 'messageMedium': message_medium}
+        )
         payload: Any = self._client.get('/api/templates', params=params or None).json()
         results: list[Any] = (
             cast(list[Any], cast(dict[str, Any], payload).get('templates', []))

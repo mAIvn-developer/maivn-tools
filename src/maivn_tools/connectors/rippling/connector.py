@@ -13,7 +13,13 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
 from .output_schemas import LIST_EMPLOYEES_OUTPUT
+from ...runtime._payloads import require, without_none
+
+
+# Employee-record field names that carry compensation (list_compensations).
+_COMPENSATION_WORDS = ('compensation', 'salary', 'wage', 'bonus')
 
 
 @toolset(prefix='rippling')
@@ -45,8 +51,7 @@ class RipplingToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_token:
-            raise ValueError('access_token is required')
+        require(access_token=access_token)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -125,11 +130,11 @@ class RipplingToolSet:
         they are internal handles needed only by follow-up tools like
         :meth:`get_employee`.
         """
-        params: dict[str, Any] = {'limit': limit, 'offset': offset}
-        if status is not None:
-            params['status'] = status
-        if employment_type is not None:
-            params['employmentType'] = employment_type
+        params: dict[str, Any] = {
+            'limit': limit,
+            'offset': offset,
+            **without_none({'status': status, 'employmentType': employment_type}),
+        }
         payload: object = self._client.get('/platform/api/employees', params=params).json()
         employees: list[Any] | None = (
             cast('list[Any]', payload) if isinstance(payload, list) else None
@@ -165,9 +170,8 @@ class RipplingToolSet:
         ``list_employees(include_ids=True)``. The ID is an internal handle
         and should not appear in final answers.
         """
-        if not employee_id:
-            raise ValueError('employee_id is required')
-        return self._client.get(f'/platform/api/employees/{employee_id}').json()
+        require(employee_id=employee_id)
+        return self._client.get(f'/platform/api/employees/{segment(employee_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_departments(
@@ -231,27 +235,37 @@ class RipplingToolSet:
         Optionally filter by ``employee_id`` and/or ``status``
         (``PENDING``/``APPROVED``/``REJECTED``).
         """
-        params: dict[str, Any] = {'limit': limit, 'offset': offset}
-        if employee_id is not None:
-            params['role'] = employee_id
-        if status is not None:
-            params['status'] = status
+        params: dict[str, Any] = {
+            'limit': limit,
+            'offset': offset,
+            **without_none({'role': employee_id, 'status': status}),
+        }
         return self._client.get('/platform/api/leave_requests', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_compensations(self, employee_id: str) -> dict[str, Any]:
-        """Return compensation for one employee.
+        """Return compensation for one employee, and nothing else from their record.
 
         The native Rippling Platform API does not expose a standalone
         compensations collection — compensation is returned as fields on
         the employee object (subject to entitlement-based redaction). This
-        reads the employee via ``GET /platform/api/employees/{id}``.
-        ``employee_id`` is the raw Rippling employee ID returned by
-        ``list_employees(include_ids=True)``.
+        reads the employee via ``GET /platform/api/employees/{id}`` and
+        returns ``{"employee_id", "compensation"}``: the record's
+        ``compensation`` object and any top-level field whose name mentions
+        compensation, salary, wage or bonus. Contact details, manager and
+        other identifiers are not returned. ``employee_id`` is the raw
+        Rippling employee ID returned by ``list_employees(include_ids=True)``.
         """
-        if not employee_id:
-            raise ValueError('employee_id is required')
-        return self._client.get(f'/platform/api/employees/{employee_id}').json()
+        require(employee_id=employee_id)
+        record: Any = self._client.get(f'/platform/api/employees/{segment(employee_id)}').json()
+        fields: dict[str, Any] = {}
+        if isinstance(record, dict):
+            fields = {
+                key: value
+                for key, value in cast('dict[str, Any]', record).items()
+                if any(word in key.lower() for word in _COMPENSATION_WORDS)
+            }
+        return {'employee_id': employee_id, 'compensation': fields}
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_teams(

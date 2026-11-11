@@ -86,3 +86,13 @@ def test_mysql_count_rows_rejects_identifier_injection() -> None:
         connector.count_rows(name='users` UNION SELECT user(), 1 -- ')
     with pytest.raises(ValueError):
         connector.count_rows(name='users', schema='a`.`b')
+
+
+@pytest.mark.parametrize('sql', [7, ['SELECT 1'], b'SELECT 1'])
+def test_mysql_refuses_a_non_string_sql_like_its_sibling_databases(sql: Any) -> None:
+    """U06-D-b: the sibling databases raise ValueError here; mysql raised AttributeError."""
+    connector = MySQLToolSet(connection_factory=make_factory([]), row_limit=10)
+    with pytest.raises(ValueError, match='sql must be a non-empty string'):
+        connector.run_query(sql=sql)
+    with pytest.raises(ValueError, match='sql must be a non-empty string'):
+        connector.explain_query(sql=sql)

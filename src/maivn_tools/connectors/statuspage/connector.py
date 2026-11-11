@@ -13,6 +13,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._ids import coerce_string_id
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -20,24 +23,6 @@ _SUMMARY_MAX = 25
 
 
 # MARK: Helpers
-
-
-def _coerce_id(candidate: Any, *, field: str) -> str:
-    """Accept a string ID, a resource dict, or a list of such."""
-    if isinstance(candidate, str):
-        if not candidate:
-            raise ValueError(f'{field} is required')
-        return candidate
-    if isinstance(candidate, dict):
-        mapping = cast(dict[str, Any], candidate)
-        for key in (field, 'id'):
-            value: Any = mapping.get(key)
-            if isinstance(value, str) and value:
-                return value
-    if isinstance(candidate, list) and candidate:
-        items = cast(list[Any], candidate)
-        return _coerce_id(items[0], field=field)
-    raise ValueError(f'{field} must be a non-empty string (or a resource dict)')
 
 
 @toolset(prefix='statuspage')
@@ -70,10 +55,9 @@ class StatuspageToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key or not page_id:
-            raise ValueError('api_key and page_id are required')
+        require(api_key=api_key, page_id=page_id)
         self.connection = connection
-        self._page_id = page_id
+        self._page_id = segment(page_id)
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
             auth=ApiKeyAuth(api_key, header='Authorization', prefix='OAuth'),
@@ -148,7 +132,7 @@ class StatuspageToolSet:
         ``operational``, ``under_maintenance``, ``degraded_performance``,
         ``partial_outage``, ``major_outage``.
         """
-        cid = _coerce_id(component_id, field='component_id')
+        cid = coerce_string_id(component_id, field='component_id')
         component: dict[str, Any] = {}
         if status is not None:
             valid = {
@@ -161,16 +145,13 @@ class StatuspageToolSet:
             if status not in valid:
                 raise ValueError(f'status must be one of {sorted(valid)}')
             component['status'] = status
-        if name is not None:
-            component['name'] = name
-        if description is not None:
-            component['description'] = description
+        component.update(without_none({'name': name, 'description': description}))
         if not component:
             raise ValueError('at least one update field is required')
         return cast(
             dict[str, Any],
             self._client.patch(
-                self._path(f'/components/{cid}'),
+                self._path(f'/components/{segment(cid)}'),
                 json={'component': component},
             ).json(),
         )
@@ -241,8 +222,7 @@ class StatuspageToolSet:
         ``investigating``, ``identified``, ``monitoring``, ``resolved``,
         ``scheduled``. ``body`` is the public-facing message.
         """
-        if not name:
-            raise ValueError('name is required')
+        require(name=name)
         if status not in {
             'investigating',
             'identified',
@@ -251,13 +231,13 @@ class StatuspageToolSet:
             'scheduled',
         }:
             raise ValueError('invalid status')
-        incident: dict[str, Any] = {'name': name, 'status': status}
-        if impact_override is not None:
-            incident['impact_override'] = impact_override
-        if body is not None:
-            incident['body'] = body
-        if component_ids is not None:
-            incident['component_ids'] = component_ids
+        incident: dict[str, Any] = {
+            'name': name,
+            'status': status,
+            **without_none(
+                {'impact_override': impact_override, 'body': body, 'component_ids': component_ids}
+            ),
+        }
         return cast(
             dict[str, Any],
             self._client.post(self._path('/incidents'), json={'incident': incident}).json(),
@@ -277,20 +257,16 @@ class StatuspageToolSet:
         ``incident_id`` accepts a string ID or an incident dict. Use to
         post updates (``body``) and advance the status.
         """
-        iid = _coerce_id(incident_id, field='incident_id')
-        incident: dict[str, Any] = {}
-        if status is not None:
-            incident['status'] = status
-        if body is not None:
-            incident['body'] = body
-        if impact_override is not None:
-            incident['impact_override'] = impact_override
+        iid = coerce_string_id(incident_id, field='incident_id')
+        incident: dict[str, Any] = without_none(
+            {'status': status, 'body': body, 'impact_override': impact_override}
+        )
         if not incident:
             raise ValueError('at least one update field is required')
         return cast(
             dict[str, Any],
             self._client.patch(
-                self._path(f'/incidents/{iid}'),
+                self._path(f'/incidents/{segment(iid)}'),
                 json={'incident': incident},
             ).json(),
         )
@@ -303,8 +279,8 @@ class StatuspageToolSet:
         with the user first. ``incident_id`` accepts a string ID or an
         incident dict.
         """
-        iid = _coerce_id(incident_id, field='incident_id')
-        response = self._client.delete(self._path(f'/incidents/{iid}'))
+        iid = coerce_string_id(incident_id, field='incident_id')
+        response = self._client.delete(self._path(f'/incidents/{segment(iid)}'))
         return {
             'incident_id': iid,
             'deleted': True,
@@ -328,8 +304,7 @@ class StatuspageToolSet:
         Returns the scheduled-maintenance incident. ``scheduled_for`` /
         ``scheduled_until`` are ISO-8601 timestamps.
         """
-        if not name or not scheduled_for or not scheduled_until:
-            raise ValueError('name, scheduled_for, and scheduled_until are required')
+        require(name=name, scheduled_for=scheduled_for, scheduled_until=scheduled_until)
         incident: dict[str, Any] = {
             'name': name,
             'status': 'scheduled',
@@ -337,11 +312,8 @@ class StatuspageToolSet:
             'scheduled_until': scheduled_until,
             'scheduled_auto_in_progress': auto_in_progress,
             'scheduled_auto_completed': auto_completed,
+            **without_none({'body': body, 'component_ids': component_ids}),
         }
-        if body is not None:
-            incident['body'] = body
-        if component_ids is not None:
-            incident['component_ids'] = component_ids
         return cast(
             dict[str, Any],
             self._client.post(self._path('/incidents'), json={'incident': incident}).json(),

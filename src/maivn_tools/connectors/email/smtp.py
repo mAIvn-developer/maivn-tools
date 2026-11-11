@@ -24,6 +24,7 @@ from maivn import toolify, toolset
 
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
+from ...runtime._payloads import require
 
 # MARK: - Types
 
@@ -113,8 +114,7 @@ class SMTPToolSet:
         if client_factory is None:
             if not host:
                 raise ValueError('host is required when client_factory is not supplied')
-            if not sender:
-                raise ValueError('sender is required')
+            require(sender=sender)
 
             def _default_factory() -> SmtpClient:
                 if use_ssl:
@@ -123,8 +123,7 @@ class SMTPToolSet:
 
             self._client_factory = _default_factory
         else:
-            if not sender:
-                raise ValueError('sender is required')
+            require(sender=sender)
             self._client_factory = client_factory
         self._username = username
         self._password = password

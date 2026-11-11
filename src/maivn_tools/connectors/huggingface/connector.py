@@ -13,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import path_segments
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -55,8 +57,7 @@ class HuggingFaceToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not token:
-            raise ValueError('token is required')
+        require(token=token)
         self.connection = connection
         self._hub = HttpClient(
             base_url=hub_url.rstrip('/'),
@@ -101,13 +102,11 @@ class HuggingFaceToolSet:
         """
         if max_results < 1:
             raise ValueError('max_results must be positive')
-        params: dict[str, Any] = {'sort': sort, 'limit': max_results}
-        if search is not None:
-            params['search'] = search
-        if author is not None:
-            params['author'] = author
-        if filter is not None:
-            params['filter'] = filter
+        params: dict[str, Any] = {
+            'sort': sort,
+            'limit': max_results,
+            **without_none({'search': search, 'author': author, 'filter': filter}),
+        }
         payload: Any = self._hub.get('/api/models', params=params).json()
         models: list[Any] = cast(list[Any], payload) if isinstance(payload, list) else []
         summaries: list[dict[str, Any]] = []
@@ -137,7 +136,7 @@ class HuggingFaceToolSet:
         """
         if not model_id:
             raise ValueError('model_id must be a non-empty string')
-        return self._hub.get(f'/api/models/{model_id}').json()
+        return self._hub.get(f'/api/models/{path_segments(model_id)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
     def list_datasets(
@@ -159,11 +158,10 @@ class HuggingFaceToolSet:
         """
         if max_results < 1:
             raise ValueError('max_results must be positive')
-        params: dict[str, Any] = {'limit': max_results}
-        if search is not None:
-            params['search'] = search
-        if author is not None:
-            params['author'] = author
+        params: dict[str, Any] = {
+            'limit': max_results,
+            **without_none({'search': search, 'author': author}),
+        }
         payload: Any = self._hub.get('/api/datasets', params=params).json()
         datasets: list[Any] = cast(list[Any], payload) if isinstance(payload, list) else []
         summaries: list[dict[str, Any]] = []
@@ -206,7 +204,7 @@ class HuggingFaceToolSet:
         if wait_for_model:
             headers['x-wait-for-model'] = 'true'
         response = self._inference.post(
-            f'/{_HF_INFERENCE_PROVIDER}/models/{model}',
+            f'/{_HF_INFERENCE_PROVIDER}/models/{path_segments(model)}',
             json=payload,
             headers=headers or None,
         )

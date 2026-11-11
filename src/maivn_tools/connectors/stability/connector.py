@@ -14,6 +14,7 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -85,8 +86,7 @@ class StabilityToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not api_key:
-            raise ValueError('api_key is required')
+        require(api_key=api_key)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -140,11 +140,11 @@ class StabilityToolSet:
             raise ValueError('prompt must be a non-empty string')
         if model not in {'core', 'ultra', 'sd3'}:
             raise ValueError('model must be core/ultra/sd3')
-        fields: dict[str, str] = {'prompt': prompt, 'output_format': output_format}
-        if aspect_ratio is not None:
-            fields['aspect_ratio'] = aspect_ratio
-        if negative_prompt is not None:
-            fields['negative_prompt'] = negative_prompt
+        fields: dict[str, str] = {
+            'prompt': prompt,
+            'output_format': output_format,
+            **without_none({'aspect_ratio': aspect_ratio, 'negative_prompt': negative_prompt}),
+        }
         if seed is not None:
             fields['seed'] = str(seed)
         body, content_type = _encode_multipart(fields)

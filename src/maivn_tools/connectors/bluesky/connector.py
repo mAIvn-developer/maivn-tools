@@ -21,6 +21,7 @@ from .output_schemas import (
     GET_TIMELINE_OUTPUT,
     SEARCH_POSTS_OUTPUT,
 )
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='bluesky')
@@ -61,8 +62,7 @@ class BlueskyToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not access_jwt or not did:
-            raise ValueError('access_jwt and did are required')
+        require(access_jwt=access_jwt, did=did)
         self.connection = connection
         self._did = did
         self._client = HttpClient(
@@ -214,8 +214,7 @@ class BlueskyToolSet:
         Returns the raw Bluesky actor profile (``did``, ``handle``,
         ``displayName``, ``description``, follower/following counts).
         """
-        if not actor:
-            raise ValueError('actor is required')
+        require(actor=actor)
         profile: dict[str, Any] = self._client.get(
             '/xrpc/app.bsky.actor.getProfile', params={'actor': actor}
         ).json()
@@ -278,8 +277,7 @@ class BlueskyToolSet:
         Same return shape as ``get_timeline`` — compact post summaries by
         default, ``include_ids=True`` to expose raw URIs.
         """
-        if not actor:
-            raise ValueError('actor is required')
+        require(actor=actor)
         params: dict[str, Any] = {'actor': actor, 'limit': limit}
         if cursor is not None:
             params['cursor'] = cursor
@@ -322,13 +320,12 @@ class BlueskyToolSet:
         ``include_ids=True``. Set ``include_metadata=False`` for the raw
         XRPC response.
         """
-        if not query:
-            raise ValueError('query is required')
-        params: dict[str, Any] = {'q': query, 'limit': limit}
-        if cursor is not None:
-            params['cursor'] = cursor
-        if author is not None:
-            params['author'] = author
+        require(query=query)
+        params: dict[str, Any] = {
+            'q': query,
+            'limit': limit,
+            **without_none({'cursor': cursor, 'author': author}),
+        }
         payload: dict[str, Any] = self._client.get(
             '/xrpc/app.bsky.feed.searchPosts', params=params
         ).json()
@@ -366,13 +363,8 @@ class BlueskyToolSet:
             '$type': 'app.bsky.feed.post',
             'text': text,
             'createdAt': datetime.now(timezone.utc).isoformat(),
+            **without_none({'reply': reply, 'embed': embed, 'langs': langs}),
         }
-        if reply is not None:
-            record['reply'] = reply
-        if embed is not None:
-            record['embed'] = embed
-        if langs is not None:
-            record['langs'] = langs
         result: dict[str, Any] = self._client.post(
             '/xrpc/com.atproto.repo.createRecord',
             json={
@@ -477,8 +469,7 @@ class BlueskyToolSet:
 
         Use ``get_profile`` to resolve a handle to its DID first.
         """
-        if not subject_did:
-            raise ValueError('subject_did is required')
+        require(subject_did=subject_did)
         result: dict[str, Any] = self._client.post(
             '/xrpc/com.atproto.repo.createRecord',
             json={
@@ -511,8 +502,7 @@ class BlueskyToolSet:
         Raw DIDs are omitted unless ``include_ids=True``. Set
         ``include_metadata=False`` for the raw XRPC response.
         """
-        if not actor:
-            raise ValueError('actor is required')
+        require(actor=actor)
         params: dict[str, Any] = {'actor': actor, 'limit': limit}
         if cursor is not None:
             params['cursor'] = cursor
@@ -551,8 +541,7 @@ class BlueskyToolSet:
         Same return shape as ``get_followers`` (compact ``user_ref``
         summaries by default).
         """
-        if not actor:
-            raise ValueError('actor is required')
+        require(actor=actor)
         params: dict[str, Any] = {'actor': actor, 'limit': limit}
         if cursor is not None:
             params['cursor'] = cursor

@@ -22,7 +22,10 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._urls import require_dns_label
+from ...runtime._paths import segment
 from .output_schemas import LIST_IDENTITIES_OUTPUT, LIST_TEMPLATES_OUTPUT
+from ...runtime._payloads import require, without_none
 
 
 @toolset(prefix='ses')
@@ -59,11 +62,10 @@ class AmazonSESToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not region:
-            raise ValueError('region is required')
+        require(region=region)
         self.connection = connection
         self._region = region
-        url = base_url or f'https://email.{region}.amazonaws.com'
+        url = base_url or f'https://email.{require_dns_label(region, name="region")}.amazonaws.com'
         self._client = HttpClient(
             base_url=url.rstrip('/'),
             auth=auth or NoAuth(),
@@ -149,10 +151,9 @@ class AmazonSESToolSet:
             payload['Destination']['CcAddresses'] = cc
         if bcc is not None:
             payload['Destination']['BccAddresses'] = bcc
-        if configuration_set_name is not None:
-            payload['ConfigurationSetName'] = configuration_set_name
-        if tags is not None:
-            payload['EmailTags'] = tags
+        payload.update(
+            without_none({'ConfigurationSetName': configuration_set_name, 'EmailTags': tags})
+        )
         return self._client.post('/v2/email/outbound-emails', json=payload).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE), destructive=True)
@@ -233,7 +234,7 @@ class AmazonSESToolSet:
         """
         if not identity:
             raise ValueError('identity must be a non-empty string')
-        return self._client.get(f'/v2/email/identities/{identity}').json()
+        return self._client.get(f'/v2/email/identities/{segment(identity)}').json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def create_identity(self, identity: str) -> dict[str, Any]:
@@ -256,7 +257,7 @@ class AmazonSESToolSet:
         """
         if not identity:
             raise ValueError('identity must be a non-empty string')
-        return self._client.delete(f'/v2/email/identities/{identity}').json()
+        return self._client.delete(f'/v2/email/identities/{segment(identity)}').json()
 
     # MARK: - Templates
 
@@ -311,11 +312,10 @@ class AmazonSESToolSet:
         """
         if not name or not subject_part:
             raise ValueError('name and subject_part must be non-empty')
-        content: dict[str, Any] = {'Subject': subject_part}
-        if text_part is not None:
-            content['Text'] = text_part
-        if html_part is not None:
-            content['Html'] = html_part
+        content: dict[str, Any] = {
+            'Subject': subject_part,
+            **without_none({'Text': text_part, 'Html': html_part}),
+        }
         return self._client.post(
             '/v2/email/templates',
             json={'TemplateName': name, 'TemplateContent': content},
@@ -326,7 +326,7 @@ class AmazonSESToolSet:
         """Permanently delete a template by name. Destructive — confirm first."""
         if not name:
             raise ValueError('name must be a non-empty string')
-        return self._client.delete(f'/v2/email/templates/{name}').json()
+        return self._client.delete(f'/v2/email/templates/{segment(name)}').json()
 
     # MARK: - Suppression
 
@@ -366,7 +366,7 @@ class AmazonSESToolSet:
         if not email:
             raise ValueError('email must be a non-empty string')
         return self._client.delete(
-            f'/v2/email/suppression/addresses/{email}',
+            f'/v2/email/suppression/addresses/{segment(email)}',
         ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))

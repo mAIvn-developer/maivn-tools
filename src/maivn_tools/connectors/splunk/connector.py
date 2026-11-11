@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from typing import Any, cast
-from urllib.parse import quote
 
 from maivn import toolify, toolset
 
@@ -14,6 +13,8 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 _SUMMARY_MAX = 25
 
@@ -57,8 +58,7 @@ class SplunkToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not token or not base_url:
-            raise ValueError('token and base_url are required')
+        require(token=token, base_url=base_url)
         self.connection = connection
         self._client = HttpClient(
             base_url=base_url.rstrip('/'),
@@ -87,19 +87,15 @@ class SplunkToolSet:
         ``get_search_results`` for output. With ``exec_mode="oneshot"``,
         results are returned immediately rather than via a job.
         """
-        if not search:
-            raise ValueError('search is required')
+        require(search=search)
         if exec_mode not in {'normal', 'blocking', 'oneshot'}:
             raise ValueError('exec_mode must be normal/blocking/oneshot')
         params: dict[str, Any] = {
             'search': search,
             'exec_mode': exec_mode,
             'output_mode': 'json',
+            **without_none({'earliest_time': earliest_time, 'latest_time': latest_time}),
         }
-        if earliest_time is not None:
-            params['earliest_time'] = earliest_time
-        if latest_time is not None:
-            params['latest_time'] = latest_time
         return self._client.post('/services/search/jobs', params=params).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.READ))
@@ -110,10 +106,9 @@ class SplunkToolSet:
         ``DONE``, ``FAILED``). Poll until ``DONE`` before calling
         ``get_search_results``.
         """
-        if not sid:
-            raise ValueError('sid is required')
+        require(sid=sid)
         return self._client.get(
-            f'/services/search/jobs/{sid}',
+            f'/services/search/jobs/{segment(sid)}',
             params={'output_mode': 'json'},
         ).json()
 
@@ -130,10 +125,9 @@ class SplunkToolSet:
         Returns ``{"results": [...], "fields": [...]}`` — the rows match
         the SPL of the job that produced them.
         """
-        if not sid:
-            raise ValueError('sid is required')
+        require(sid=sid)
         return self._client.get(
-            f'/services/search/v2/jobs/{sid}/results',
+            f'/services/search/v2/jobs/{segment(sid)}/results',
             params={'output_mode': 'json', 'count': count, 'offset': offset},
         ).json()
 
@@ -143,10 +137,9 @@ class SplunkToolSet:
 
         Destructive — the job results cannot be retrieved after cancel.
         """
-        if not sid:
-            raise ValueError('sid is required')
+        require(sid=sid)
         return self._client.post(
-            f'/services/search/jobs/{sid}/control',
+            f'/services/search/jobs/{segment(sid)}/control',
             params={'action': 'cancel'},
         ).json()
 
@@ -238,8 +231,7 @@ class SplunkToolSet:
         provide a ``cron_schedule`` (e.g. ``"*/5 * * * *"``) to enable
         scheduled execution.
         """
-        if not name or not search:
-            raise ValueError('name and search are required')
+        require(name=name, search=search)
         params: dict[str, Any] = {
             'name': name,
             'search': search,
@@ -264,19 +256,17 @@ class SplunkToolSet:
         Patches only the provided fields on the named saved search.
         Returns the updated entry.
         """
-        if not name:
-            raise ValueError('name is required')
-        params: dict[str, Any] = {'output_mode': 'json'}
-        if search is not None:
-            params['search'] = search
-        if cron_schedule is not None:
-            params['cron_schedule'] = cron_schedule
+        require(name=name)
+        params: dict[str, Any] = {
+            'output_mode': 'json',
+            **without_none({'search': search, 'cron_schedule': cron_schedule}),
+        }
         if is_scheduled is not None:
             params['is_scheduled'] = '1' if is_scheduled else '0'
         if len(params) == 1:
             raise ValueError('at least one update field is required')
 
         return self._client.post(
-            f'/services/saved/searches/{quote(name, safe="")}',
+            f'/services/saved/searches/{segment(name)}',
             params=params,
         ).json()

@@ -14,8 +14,12 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 _VALID_TABLE = re.compile(r'^[A-Za-z][A-Za-z0-9_]*$')
+# A field name, dot-walked references allowed (caller_id.name).
+_FIELD = re.compile(r'[A-Za-z_][A-Za-z0-9_.]*')
 _SUMMARY_FIELD_CANDIDATES: tuple[str, ...] = (
     'number',
     'short_description',
@@ -32,7 +36,7 @@ _SUMMARY_FIELD_CANDIDATES: tuple[str, ...] = (
 def _validate_table(table: str) -> None:
     if not table:
         raise ValueError('table must be a non-empty string')
-    if not _VALID_TABLE.match(table):
+    if not _VALID_TABLE.fullmatch(table):
         raise ValueError('table must match ^[A-Za-z][A-Za-z0-9_]*$')
 
 
@@ -76,10 +80,8 @@ class ServiceNowToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not instance_url:
-            raise ValueError('instance_url is required')
-        if not username or not password:
-            raise ValueError('username and password are required')
+        require(instance_url=instance_url)
+        require(username=username, password=password)
         self.connection = connection
         self._client = HttpClient(
             base_url=instance_url.rstrip('/'),
@@ -130,6 +132,8 @@ class ServiceNowToolSet:
         if fields is not None:
             params['sysparm_fields'] = ','.join(fields)
         if order_by is not None:
+            if not _FIELD.fullmatch(order_by):
+                raise ValueError('order_by must be a field name (optionally prefixed DESC)')
             existing = params.get('sysparm_query', '')
             params['sysparm_query'] = (
                 f'{existing}^ORDERBY{order_by}' if existing else f'ORDERBY{order_by}'
@@ -138,7 +142,9 @@ class ServiceNowToolSet:
             if display_value not in {'true', 'false', 'all'}:
                 raise ValueError('display_value must be true/false/all')
             params['sysparm_display_value'] = display_value
-        payload: dict[str, Any] = self._client.get(f'/api/now/table/{table}', params=params).json()
+        payload: dict[str, Any] = self._client.get(
+            f'/api/now/table/{segment(table)}', params=params
+        ).json()
         if not include_metadata:
             return payload
         return self._summarize_records(payload, table=table, include_ids=include_ids)
@@ -166,7 +172,7 @@ class ServiceNowToolSet:
         if display_value is not None:
             params['sysparm_display_value'] = display_value
         return self._client.get(
-            f'/api/now/table/{table}/{resolved}',
+            f'/api/now/table/{segment(table)}/{segment(resolved)}',
             params=params or None,
         ).json()
 
@@ -180,7 +186,7 @@ class ServiceNowToolSet:
         _validate_table(table)
         if not fields:
             raise ValueError('fields must be a non-empty dict')
-        return self._client.post(f'/api/now/table/{table}', json=fields).json()
+        return self._client.post(f'/api/now/table/{segment(table)}', json=fields).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.WRITE))
     def update_record(
@@ -198,7 +204,9 @@ class ServiceNowToolSet:
         resolved = self._extract_sys_id(sys_id)
         if not fields:
             raise ValueError('fields must be a non-empty dict')
-        return self._client.patch(f'/api/now/table/{table}/{resolved}', json=fields).json()
+        return self._client.patch(
+            f'/api/now/table/{segment(table)}/{segment(resolved)}', json=fields
+        ).json()
 
     @toolify(permissions=PermissionSet(PermissionFlag.DELETE), destructive=True)
     def delete_record(self, table: str, sys_id: Any) -> dict[str, Any]:
@@ -210,7 +218,7 @@ class ServiceNowToolSet:
         """
         _validate_table(table)
         resolved = self._extract_sys_id(sys_id)
-        self._client.delete(f'/api/now/table/{table}/{resolved}')
+        self._client.delete(f'/api/now/table/{segment(table)}/{segment(resolved)}')
         return {'sys_id': resolved, 'deleted': True}
 
     # MARK: - Incident shortcuts
@@ -261,17 +269,18 @@ class ServiceNowToolSet:
         """
         if not short_description:
             raise ValueError('short_description must be a non-empty string')
-        fields: dict[str, Any] = {'short_description': short_description}
-        if description is not None:
-            fields['description'] = description
-        if category is not None:
-            fields['category'] = category
-        if urgency is not None:
-            fields['urgency'] = urgency
-        if impact is not None:
-            fields['impact'] = impact
-        if caller_id is not None:
-            fields['caller_id'] = caller_id
+        fields: dict[str, Any] = {
+            'short_description': short_description,
+            **without_none(
+                {
+                    'description': description,
+                    'category': category,
+                    'urgency': urgency,
+                    'impact': impact,
+                    'caller_id': caller_id,
+                }
+            ),
+        }
         if extra_fields is not None:
             fields.update(extra_fields)
         return self.create_record('incident', fields)
@@ -330,7 +339,7 @@ class ServiceNowToolSet:
         if max_fields is not None:
             params['sysparm_max_fields'] = ','.join(max_fields)
         return self._client.get(
-            f'/api/now/stats/{table}',
+            f'/api/now/stats/{segment(table)}',
             params=params or None,
         ).json()
 
@@ -352,7 +361,7 @@ class ServiceNowToolSet:
             _validate_table(table)
             filters.append(f'table_name={table}')
         if sys_id is not None:
-            filters.append(f'table_sys_id={sys_id}')
+            filters.append(f'table_sys_id={_condition_value(sys_id, name="sys_id")}')
         if query is not None:
             filters.append(query)
         if filters:
@@ -367,7 +376,7 @@ class ServiceNowToolSet:
         """
         if not attachment_sys_id:
             raise ValueError('attachment_sys_id must be a non-empty string')
-        self._client.delete(f'/api/now/attachment/{attachment_sys_id}')
+        self._client.delete(f'/api/now/attachment/{segment(attachment_sys_id)}')
         return {'sys_id': attachment_sys_id, 'deleted': True}
 
     # MARK: - User lookup
@@ -388,9 +397,9 @@ class ServiceNowToolSet:
             raise ValueError('email or user_name must be provided')
         filters: list[str] = []
         if email is not None:
-            filters.append(f'email={email}')
+            filters.append(f'email={_condition_value(email, name="email")}')
         if user_name is not None:
-            filters.append(f'user_name={user_name}')
+            filters.append(f'user_name={_condition_value(user_name, name="user_name")}')
         return self.list_records('sys_user', query='^'.join(filters), limit=10)
 
     # MARK: - Internal
@@ -449,3 +458,15 @@ class ServiceNowToolSet:
                 except ValueError:
                     continue
         raise ValueError(f'could not extract ServiceNow sys_id from: {candidate!r}')
+
+
+def _condition_value(value: str, *, name: str) -> str:
+    """Return a value for one encoded-query condition, refusing operator characters.
+
+    ServiceNow separates conditions with ``^`` and has no escape for it, so a
+    value containing it (or a line break) would add conditions.
+    """
+    if '^' in value or '\r' in value or '\n' in value:
+        message = f'{name} cannot contain ^ or line breaks'
+        raise ValueError(message)
+    return value

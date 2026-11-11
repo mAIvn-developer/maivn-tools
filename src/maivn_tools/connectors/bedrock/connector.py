@@ -17,6 +17,9 @@ from ...core.connections import ConnectionMetadata
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ...runtime.http import HttpClient, HttpTransport
+from ...runtime._urls import require_dns_label
+from ...runtime._paths import segment
+from ...runtime._payloads import require, without_none
 
 # MARK: Constants
 
@@ -54,8 +57,8 @@ class BedrockToolSet:
         transport: HttpTransport | None = None,
         connection: ConnectionMetadata | None = None,
     ) -> None:
-        if not region:
-            raise ValueError('region is required')
+        require(region=region)
+        require_dns_label(region, name='region')
         self.connection = connection
         rt = runtime_url or f'https://bedrock-runtime.{region}.amazonaws.com'
         ctl = control_url or f'https://bedrock.{region}.amazonaws.com'
@@ -122,11 +125,9 @@ class BedrockToolSet:
         """
         if max_results < 1:
             raise ValueError('max_results must be positive')
-        params: dict[str, Any] = {}
-        if by_provider is not None:
-            params['byProvider'] = by_provider
-        if by_output_modality is not None:
-            params['byOutputModality'] = by_output_modality
+        params: dict[str, Any] = without_none(
+            {'byProvider': by_provider, 'byOutputModality': by_output_modality}
+        )
         payload: dict[str, Any] = cast(
             'dict[str, Any]',
             self._control.get(
@@ -173,17 +174,16 @@ class BedrockToolSet:
         """
         if not model_id or not messages:
             raise ValueError('model_id and messages must be non-empty')
-        body: dict[str, Any] = {'messages': messages}
-        if system is not None:
-            body['system'] = system
-        if inference_config is not None:
-            body['inferenceConfig'] = inference_config
-        if tool_config is not None:
-            body['toolConfig'] = tool_config
+        body: dict[str, Any] = {
+            'messages': messages,
+            **without_none(
+                {'system': system, 'inferenceConfig': inference_config, 'toolConfig': tool_config}
+            ),
+        }
         return cast(
             'dict[str, Any]',
             self._runtime.post(
-                f'/model/{model_id}/converse',
+                f'/model/{segment(model_id)}/converse',
                 json=body,
             ).json(),
         )
@@ -205,7 +205,7 @@ class BedrockToolSet:
         if not model_id:
             raise ValueError('model_id must be a non-empty string')
         response = self._runtime.post(
-            f'/model/{model_id}/invoke',
+            f'/model/{segment(model_id)}/invoke',
             json=body,
             headers={'Accept': accept},
         )
@@ -281,7 +281,7 @@ class BedrockToolSet:
         return cast(
             'dict[str, Any]',
             self._agent_runtime.post(
-                f'/knowledgebases/{knowledge_base_id}/retrieve',
+                f'/knowledgebases/{segment(knowledge_base_id)}/retrieve',
                 json={
                     'retrievalQuery': query,
                     'retrievalConfiguration': {

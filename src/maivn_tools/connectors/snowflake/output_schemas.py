@@ -2,7 +2,7 @@
 """First-class output schemas for the Snowflake toolset.
 
 These document the connector-owned, normalized summary envelopes that the
-catalog ``list_*`` tools build via ``_paginate_summary``. They are not the raw
+catalog ``list_*`` tools build via ``paginate_summary``. They are not the raw
 Snowflake SQL API payloads: each schema mirrors exactly the compact dict the
 connector emits -- a ``{<key>: [...], "returned", "total", "truncated"}``
 envelope whose items carry a synthetic ``*_ref`` plus the selected
