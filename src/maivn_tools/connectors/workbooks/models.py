@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, NotRequired, TypedDict
+from typing import Annotated, Literal
 
 from pydantic import Field
+from typing_extensions import NotRequired
+
+from ..._compat import TypedDict
 
 CellValue = str | int | float | bool | None
 CellRow = Annotated[list[CellValue], Field(min_length=1)]

@@ -9,10 +9,20 @@ resolves what sits below that public surface.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from inspect import Parameter, Signature, getdoc, signature
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, get_type_hints, runtime_checkable
+from types import SimpleNamespace
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    Protocol,
+    cast,
+    get_type_hints,
+    runtime_checkable,
+)
 
 from maivn._internal.compat.tooling import preserve_public_tool_dependency_guidance
 from pydantic import PydanticUserError, TypeAdapter
@@ -36,6 +46,7 @@ from maivn_contracts.tools import (
     ToolSpecVariant,
 )
 
+from .._compat import TypeAliasType
 from .metadata import AuthMode, ProviderMetadata
 
 TOOLIFY_ATTR = '__maivn_toolify__'
@@ -49,8 +60,12 @@ INTERRUPT_DEPENDENCIES_ATTR = '__maivn_interrupt_dependencies__'
 CONTRACT_VERSION = '2026-07-08'
 DEFAULT_TIMEOUT_MS = 30000
 
-type BackendKind = Literal['mcp', 'native']
-type NativeReceiverScope = Literal['provider_none', 'platform_primitive']
+# TypeAliasType, not a bare assignment: this is what a `type X = ...` statement creates on 3.12,
+# so the public alias objects are unchanged there and exist on the 3.10 floor as well.
+BackendKind = TypeAliasType('BackendKind', Literal['mcp', 'native'])
+NativeReceiverScope = TypeAliasType(
+    'NativeReceiverScope', Literal['provider_none', 'platform_primitive']
+)
 
 NONE_PROVIDER_NAMES: frozenset[str] = frozenset(
     {
@@ -172,7 +187,7 @@ class NativeToolSetBackend:
         )
 
 
-type ToolSetBackend = MCPToolSetBackend | NativeToolSetBackend
+ToolSetBackend = TypeAliasType('ToolSetBackend', MCPToolSetBackend | NativeToolSetBackend)
 
 
 @dataclass(frozen=True)
@@ -477,12 +492,33 @@ def _json_schema_for_parameter(
 
 def _resolved_type_hints(method: Callable[..., object]) -> dict[str, object]:
     try:
-        return cast('dict[str, object]', get_type_hints(method, include_extras=True))
+        return cast('dict[str, object]', get_type_hints(_hint_source(method), include_extras=True))
     except Exception:
         # A connector may annotate against a third-party name that is not
         # importable here; the parameter falls back rather than the whole toolset
         # failing to register.
         return {}
+
+
+def _hint_source(method: Callable[..., object]) -> object:
+    """Return what ``get_type_hints`` should read, without the 3.10 implicit ``Optional``.
+
+    Before Python 3.11, ``get_type_hints`` wraps a parameter annotated ``T`` with a
+    ``None`` default in ``Optional[T]``. That published ``anyOf: [{}, null]`` for
+    ``anything: Any = None`` where later interpreters publish ``{}``, and its type cache
+    could reorder the members of ``int | str``. A bare namespace carrying the same
+    annotations and globals has no defaults to read, so every supported interpreter
+    resolves the annotations exactly as written.
+    """
+    if sys.version_info >= (3, 11):
+        return method
+    unwrapped: object = method
+    while (inner := getattr(unwrapped, '__wrapped__', None)) is not None:
+        unwrapped = inner
+    return SimpleNamespace(
+        __annotations__=dict(getattr(method, '__annotations__', {})),
+        __globals__=getattr(unwrapped, '__globals__', {}),
+    )
 
 
 def _dependency_arg_names(method: object) -> frozenset[str]:

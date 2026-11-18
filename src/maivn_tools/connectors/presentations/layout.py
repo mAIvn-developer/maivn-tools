@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 import re
-from typing import TypedDict, cast
+from typing import cast
+
+from ..._compat import TypedDict
 
 from .models import LIST_INDENT_INCHES, PresentationCompositionContent, PresentationElement
 

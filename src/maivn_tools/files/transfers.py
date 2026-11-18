@@ -10,7 +10,7 @@ display a uniform progress view across providers.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import StrEnum
+from .._compat import StrEnum
 
 # MARK: Status enum
 

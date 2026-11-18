@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,11 @@ class DryRunOutcome:
         }
 
 
-def dry_run_capable[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+_P = ParamSpec('_P')
+_R = TypeVar('_R')
+
+
+def dry_run_capable(func: Callable[_P, _R]) -> Callable[_P, _R]:
     """Marker decorator declaring that a callable honors the dry-run contract.
 
     The decorator is a no-op at runtime; it only attaches a

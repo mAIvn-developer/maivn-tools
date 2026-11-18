@@ -5,9 +5,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import StrEnum
+from .._compat import StrEnum, TypeAliasType
 
-type JsonObject = dict[str, object]
+JsonObject = TypeAliasType('JsonObject', dict[str, object])
 
 
 class AuthMode(StrEnum):

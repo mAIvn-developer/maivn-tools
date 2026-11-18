@@ -9,13 +9,14 @@ import hashlib
 import os
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, LiteralString, cast, get_args
+from typing import TYPE_CHECKING, cast, get_args
 
 from maivn import tool_output, toolify, toolset
 from maivn_contracts.artifacts import GeneratedFile, OrdinaryArtifactRef, PrivateArtifactRef
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 from pydantic import TypeAdapter, ValidationError
 from pydantic_core import PydanticCustomError
+from typing_extensions import LiteralString
 
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet

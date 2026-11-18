@@ -32,7 +32,9 @@ import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, cast, override
+from typing import Any, cast
+
+from typing_extensions import override
 
 from ..auth.base import AuthStrategy, NoAuth
 from .errors import (

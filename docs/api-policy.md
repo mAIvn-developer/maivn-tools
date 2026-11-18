@@ -74,7 +74,7 @@ major bump.
 
 ## Python support
 
-The current package requires Python 3.12 or newer, as declared by
+The current package requires Python 3.10 or newer, as declared by
 `requires-python` in `pyproject.toml`. That minimum is not evidence that every
 newer interpreter has been tested.
 

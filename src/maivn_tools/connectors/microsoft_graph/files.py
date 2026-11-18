@@ -223,8 +223,9 @@ class MicrosoftFilesToolSet:
             raise ValueError('query must be a non-empty string')
         if top < 1 or top > 1000:
             raise ValueError('top must be between 1 and 1000')
+        escaped_query = query.replace("'", "''")
         payload = self._client.get(
-            self._drive_path(f"/root/search(q='{segment(query.replace("'", "''"))}')"),
+            self._drive_path(f"/root/search(q='{segment(escaped_query)}')"),
             params={'$top': top},
         ).json()
         if not include_metadata:

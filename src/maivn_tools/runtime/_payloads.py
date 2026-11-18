@@ -9,14 +9,17 @@ the single implementation of both.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from urllib.parse import urlencode
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
-def without_none[V](values: Mapping[str, V | None]) -> dict[str, V]:
+_V = TypeVar('_V')
+
+
+def without_none(values: Mapping[str, _V | None]) -> dict[str, _V]:
     """Return ``values`` without the ``None`` entries, in their original order."""
     return {key: value for key, value in values.items() if value is not None}
 

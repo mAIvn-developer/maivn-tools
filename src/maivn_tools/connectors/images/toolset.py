@@ -220,10 +220,11 @@ class ImagesToolSet:
         ) or intent.width_pixels * intent.height_pixels > _MAX_PIXELS:
             raise LocalImageGenerationError
         try:
-            async with asyncio.timeout(self._timeout_seconds):
-                batch = ImageProviderBatch.model_validate(
-                    await self._generator.generate(intent, inputs)
+            batch = ImageProviderBatch.model_validate(
+                await asyncio.wait_for(
+                    self._generator.generate(intent, inputs), self._timeout_seconds
                 )
+            )
             if len(batch.images) != intent.image_count:
                 _refuse()
             files: list[GeneratedFile] = []

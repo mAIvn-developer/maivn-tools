@@ -15,7 +15,9 @@ text, and JSON. Anything else can be plugged in by extending the
 from __future__ import annotations
 
 import mimetypes
-from enum import StrEnum
+import posixpath
+import sys
+from .._compat import StrEnum
 from os import PathLike
 
 # MARK: Constants
@@ -144,9 +146,35 @@ def detect_mime_type(
     return DEFAULT_MIME_TYPE
 
 
+# The extension table the standard library carries from Python 3.12. Interpreters before
+# 3.12 know fewer extensions (``.md``, ``.rst``, ``.avif``...) and answer differently for
+# ``.js``, ``.mjs`` and ``.bmp``, so they consult this table first and every supported
+# interpreter returns the 3.12 answer.
+_STDLIB_312_TYPES: dict[str, str] = {
+    '.avif': 'image/avif',
+    '.bmp': 'image/bmp',
+    '.js': 'text/javascript',
+    '.markdown': 'text/markdown',
+    '.md': 'text/markdown',
+    '.mjs': 'text/javascript',
+    '.n3': 'text/n3',
+    '.nq': 'application/n-quads',
+    '.nt': 'application/n-triples',
+    '.rst': 'text/x-rst',
+    '.srt': 'text/plain',
+    '.trig': 'application/trig',
+    '.vtt': 'text/vtt',
+}
+
+
 def guess_mime_type(filename: str | PathLike[str]) -> str | None:
     """Return the MIME type implied by ``filename``'s extension, if any."""
-    guessed, _ = mimetypes.guess_type(str(filename))
+    name = str(filename)
+    if sys.version_info < (3, 12):
+        supplied = _STDLIB_312_TYPES.get(posixpath.splitext(name)[1].lower())
+        if supplied is not None:
+            return supplied
+    guessed, _ = mimetypes.guess_type(name)
     return guessed
 
 

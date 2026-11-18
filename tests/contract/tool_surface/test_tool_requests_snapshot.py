@@ -110,7 +110,7 @@ class _FrozenDatetime(_dt.datetime):
 
     @classmethod
     def utcnow(cls) -> _FrozenDatetime:
-        return cls.fromtimestamp(FROZEN_EPOCH, tz=_dt.UTC).replace(tzinfo=None)
+        return cls.fromtimestamp(FROZEN_EPOCH, tz=_dt.timezone.utc).replace(tzinfo=None)
 
 
 class _Clock:

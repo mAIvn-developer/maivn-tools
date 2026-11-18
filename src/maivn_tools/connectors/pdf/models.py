@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, NotRequired, TypedDict
+from typing import Annotated, Literal
 
 from pydantic import Field
+from typing_extensions import NotRequired
+
+from ..._compat import TypedDict
 
 from ..artifacts.images import ImagePlacement, ImageReference
 

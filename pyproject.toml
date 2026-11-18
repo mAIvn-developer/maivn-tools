@@ -11,7 +11,7 @@ name = 'maivn-tools'
 dynamic = ['version']
 description = 'Optional tool integrations for mAIvn Platform v2.'
 readme = 'README.md'
-requires-python = '>=3.12'
+requires-python = '>=3.10'
 license = 'Apache-2.0'
 license-files = ['LICENSE', 'NOTICE']
 dependencies = [
@@ -23,6 +23,10 @@ dependencies = [
   'python-docx>=1.0',
   'python-pptx>=1.0',
   'reportlab>=4.2',
+  # typing_extensions.TypedDict, NotRequired, override and LiteralString: the
+  # typing versions need 3.11 or 3.12, and pydantic requires typing_extensions.TypedDict
+  # below 3.12. This package floors at 3.10.
+  'typing-extensions>=4.12',
 ]
 
 [project.optional-dependencies]
@@ -61,6 +65,15 @@ dev = [
   'ruff',
 ]
 
+[tool.uv]
+# Pillow 13 needs Python 3.11, so an open resolution installs 12.x on 3.10 and 13.x
+# above it. The type check runs at the 3.10 floor against whatever the environment
+# holds, and cannot read 13's annotations there. Holding development to one line for
+# every supported Python keeps the check and the tests on the library a 3.10 install
+# gets. The published requirement stays `pillow>=10`. Lift this when the floor moves
+# to 3.11.
+constraint-dependencies = ['pillow<13']
+
 [tool.uv.sources]
 maivn = { path = '../maivn-sdk', editable = true }
 maivn-contracts = { path = '../maivn-contracts', editable = true }
@@ -86,7 +99,11 @@ testpaths = [
 
 [tool.ruff]
 line-length = 100
-target-version = 'py312'
+target-version = 'py310'
+
+[tool.ruff.per-file-target-version]
+# Release tooling, run by the publish workflow on Python 3.12; it reads TOML with tomllib.
+'scripts/**/*.py' = 'py312'
 
 [tool.ruff.format]
 quote-style = 'single'
@@ -157,6 +174,7 @@ runtime-evaluated-base-classes = ['pydantic.BaseModel']
   'FLY002',
   'I001',
   'ICN001',
+  'PERF203',
   'PERF401',
   'PERF403',
   'PLR0911',
@@ -231,7 +249,7 @@ runtime-evaluated-base-classes = ['pydantic.BaseModel']
 ]
 
 [tool.basedpyright]
-pythonVersion = '3.12'
+pythonVersion = '3.10'
 typeCheckingMode = 'strict'
 reportUnnecessaryTypeIgnoreComment = 'error'
 # `tests` whole, not a list of its subdirectories. The list was the defect: it

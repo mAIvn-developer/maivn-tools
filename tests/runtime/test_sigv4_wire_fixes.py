@@ -8,9 +8,10 @@ import hashlib
 import hmac
 import io
 import urllib.request
-from typing import Any, Self
+from typing import Any
 
 import pytest
+from typing_extensions import Self
 
 import maivn_tools.connectors._aws.sigv4 as sigv4_module
 from maivn_tools.connectors._aws import SigV4Auth

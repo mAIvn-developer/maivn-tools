@@ -13,9 +13,11 @@ import hashlib
 import io
 import math
 import uuid
-from typing import Literal, TypedDict, cast
+from typing import Literal, cast
 
 from PIL import Image, ImageOps, UnidentifiedImageError
+
+from ..._compat import TypedDict
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 16_000_000

@@ -41,7 +41,7 @@ pip install maivn-tools
 
 `maivn-tools` depends on `maivn` directly, so a single install command
 gives you the SDK and connector code. Optional drivers and provider credentials
-are still required for the connectors that use them. Python 3.12+ is required. The package is **not**
+are still required for the connectors that use them. Python 3.10+ is required. The package is **not**
 exposed as a `maivn[tools]` extra; doing so creates circular
 release-time coupling between the SDK and the add-on, which is why
 `maivn[studio]` was retired in 0.3.0 as well.

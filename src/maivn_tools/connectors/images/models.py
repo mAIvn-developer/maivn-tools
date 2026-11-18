@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Literal, Protocol, TypedDict
+from typing import Literal, Protocol
 from maivn_contracts.artifacts import ImageGenerationIntentV1
 from pydantic import BaseModel, ConfigDict, Field, StrictBytes
+
+from ..._compat import TypedDict
 
 
 class ImageHandle(TypedDict):

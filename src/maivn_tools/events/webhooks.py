@@ -21,7 +21,7 @@ import time
 from base64 import b64decode
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from enum import StrEnum
+from .._compat import StrEnum
 from typing import Any
 
 # MARK: Signature types

@@ -19,12 +19,15 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 # MARK: Base paginator
 
+_Page = TypeVar('_Page')
+_Item_co = TypeVar('_Item_co', covariant=True)
 
-class Paginator[Page, Item](ABC):
+
+class Paginator(ABC, Generic[_Page, _Item_co]):
     """Base class for paginators.
 
     Subclasses fetch one page at a time. The base class provides
@@ -32,7 +35,7 @@ class Paginator[Page, Item](ABC):
     """
 
     @abstractmethod
-    def fetch(self, state: Any) -> tuple[Page, Any]:
+    def fetch(self, state: Any) -> tuple[_Page, Any]:
         """Fetch a page given a paginator-specific ``state``.
 
         Returns a tuple of ``(page, next_state)``. When ``next_state`` is
@@ -44,10 +47,10 @@ class Paginator[Page, Item](ABC):
         """Return the state used for the first call to :meth:`fetch`."""
 
     @abstractmethod
-    def items_of(self, page: Page) -> Sequence[Item]:
+    def items_of(self, page: _Page) -> Sequence[_Item_co]:
         """Return the items contained in ``page``."""
 
-    def iter_pages(self) -> Iterator[Page]:
+    def iter_pages(self) -> Iterator[_Page]:
         """Yield raw pages until the provider signals completion."""
         state = self.initial_state()
         while True:
@@ -57,7 +60,7 @@ class Paginator[Page, Item](ABC):
                 return
             state = next_state
 
-    def iter_items(self) -> Iterator[Item]:
+    def iter_items(self) -> Iterator[_Item_co]:
         """Yield each item across every page."""
         for page in self.iter_pages():
             yield from self.items_of(page)

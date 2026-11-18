@@ -35,6 +35,7 @@ import inspect
 import json
 import os
 import re
+import sys
 import tempfile
 import types
 import typing
@@ -104,8 +105,21 @@ def _clean_repr(value: object) -> str:
     return _ADDRESS.sub('', repr(value))
 
 
+def _stdlib_mro(mro: list[str]) -> list[str]:
+    """Show the 3.10 ``StrEnum`` backport as the 3.11+ standard class it stands in for."""
+    if 'maivn_tools._compat.StrEnum' not in mro:
+        return mro
+    shown = ['enum.StrEnum' if name == 'maivn_tools._compat.StrEnum' else name for name in mro]
+    if 'enum.ReprEnum' not in shown:
+        shown.insert(shown.index('enum.Enum'), 'enum.ReprEnum')
+    return shown
+
+
 def _is_type_form(value: object) -> bool:
-    return typing.get_origin(value) is not None or type(value).__module__ == 'typing'
+    return typing.get_origin(value) is not None or type(value).__module__ in {
+        'typing',
+        'typing_extensions',
+    }
 
 
 def _compact(value: object) -> str:
@@ -218,7 +232,10 @@ class _Recorder:
         if inspect.ismodule(value):
             return {'kind': 'module', 'name': value.__name__}
         public = self.public_names.get(id(value))
-        if public is not None and public != path:
+        # Before 3.12 the same `Callable[..., Any]` object is shared by every module that
+        # spells it, so identity says nothing about whether one name aliases another.
+        shared_generic = sys.version_info < (3, 12) and typing.get_origin(value) is not None
+        if public is not None and public != path and not shared_generic:
             return {'kind': 'alias', 'of': public}
         if _is_type_form(value):
             return {'kind': 'type', 'repr': _clean_repr(value)}
@@ -236,7 +253,9 @@ class _Recorder:
             return {'kind': 'external class', 'name': f'{cls.__module__}.{cls.__qualname__}'}
         entry: dict[str, object] = {
             'kind': 'class',
-            'mro': [self.display(base) for base in cls.__mro__[1:] if base is not object],
+            'mro': _stdlib_mro(
+                [self.display(base) for base in cls.__mro__[1:] if base is not object]
+            ),
             'abstract': inspect.isabstract(cls),
         }
         if issubclass(cls, enum.Enum):
@@ -320,17 +339,17 @@ def _module_names(module: types.ModuleType) -> list[str]:
     if exported is not None:
         return list(exported)
     source = Path(cast('str', module.__file__)).read_text(encoding='utf-8')
+    type_alias = cast('type[ast.stmt] | None', getattr(ast, 'TypeAlias', None))
     names: set[str] = set()
     for node in ast.parse(source).body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names.add(node.name)
         elif isinstance(node, ast.Assign):
             names.update(t.id for t in node.targets if isinstance(t, ast.Name))
-        elif isinstance(node, (ast.AnnAssign, ast.TypeAlias)) and isinstance(
-            node.target if isinstance(node, ast.AnnAssign) else node.name, ast.Name
-        ):
-            target = node.target if isinstance(node, ast.AnnAssign) else node.name
-            names.add(cast('ast.Name', target).id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+        elif type_alias is not None and isinstance(node, type_alias):  # `type X = ...`, 3.12+
+            names.add(cast('Any', node).name.id)
     return sorted(name for name in names if not name.startswith('_'))
 
 
