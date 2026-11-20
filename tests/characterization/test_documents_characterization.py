@@ -56,6 +56,13 @@ class _FlakyPath:
             message = 'held open'
             raise PermissionError(message)
 
+    def read_text(self, encoding: str) -> str:
+        self.calls += 1
+        if self.calls <= self.failures:
+            message = 'held open'
+            raise PermissionError(message)
+        return f'read as {encoding}'
+
 
 # MARK: - Atomic replace
 
@@ -79,6 +86,29 @@ def test_replace_gives_up_after_the_last_attempt(monkeypatch: pytest.MonkeyPatch
     flaky = _FlakyPath(failures=attempts)
     with pytest.raises(PermissionError, match='held open'):
         atomic_module.replace_with_retry(cast('Path', flaky), Path('unused'))
+    assert flaky.calls == attempts
+    assert len(sleeps) == attempts - 1
+
+
+def test_read_retries_permission_errors_with_doubling_delay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(atomic_module.time, 'sleep', sleeps.append)
+    flaky = _FlakyPath(failures=2)
+    assert atomic_module.read_text_with_retry(cast('Path', flaky)) == 'read as utf-8'
+    initial = atomic_module.ATOMIC_REPLACE_INITIAL_DELAY_SECONDS
+    assert flaky.calls == 3
+    assert sleeps == [initial, initial * 2]
+
+
+def test_read_gives_up_after_the_last_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(atomic_module.time, 'sleep', sleeps.append)
+    attempts = atomic_module.ATOMIC_REPLACE_ATTEMPTS
+    flaky = _FlakyPath(failures=attempts)
+    with pytest.raises(PermissionError, match='held open'):
+        atomic_module.read_text_with_retry(cast('Path', flaky))
     assert flaky.calls == attempts
     assert len(sleeps) == attempts - 1
 

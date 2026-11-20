@@ -33,7 +33,7 @@ from ..artifacts.revisions import (
     import_source,
 )
 from ..artifacts.images import ImageReference, admit_image, image_bytes, validate_placement
-from ..artifacts._atomic import replace_with_retry
+from ..artifacts._atomic import read_text_with_retry, replace_with_retry
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet
 from ..artifacts.workspace import assert_process_owner, process_lock_for
@@ -615,7 +615,7 @@ class DocumentsToolSet:
             raise ValueError(f'unknown document handle: {doc["document_id"]}')
         manifest = cast(
             'dict[str, object]',
-            json.loads(manifest_path.read_text(encoding='utf-8')),
+            json.loads(read_text_with_retry(manifest_path)),
         )
         if manifest.get('version') != 1:
             raise ValueError('unsupported manifest version')

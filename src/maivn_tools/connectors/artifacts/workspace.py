@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from ._atomic import replace_with_retry
+from ._atomic import read_text_with_retry, replace_with_retry, retry_permission_errors
 
 _PROCESS_LOCK_GUARD = threading.Lock()
 __all__ = [
@@ -115,7 +115,7 @@ class ManifestWorkspace:
         path = self.workspace_dir / f'{artifact_id}.json'
         if not path.is_file():
             raise ValueError(f'unknown {self.id_field}: {artifact_id}')
-        manifest = cast('dict[str, object]', json.loads(path.read_text(encoding='utf-8')))
+        manifest = cast('dict[str, object]', json.loads(read_text_with_retry(path)))
         if manifest.get('version') != 1:
             raise ValueError('unsupported manifest version')
         if manifest.get(self.id_field) != artifact_id or filename not in (
@@ -162,7 +162,7 @@ class ManifestWorkspace:
         with self.lock:
             self.load(handle)
             path = (self.workspace_dir / f'{handle[self.id_field]}.json').resolve()
-            manifest = json.loads(path.read_bytes())
+            manifest = json.loads(retry_permission_errors(path.read_bytes))
             encoded = json.dumps(
                 manifest, ensure_ascii=False, sort_keys=True, separators=(',', ':')
             ).encode()
