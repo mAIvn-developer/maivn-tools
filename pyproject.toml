@@ -15,7 +15,7 @@ requires-python = '>=3.10'
 license = 'Apache-2.0'
 license-files = ['LICENSE', 'NOTICE']
 dependencies = [
-  'maivn>=2.7.0,<3',
+  'maivn>=2.7.0,<4',
   'maivn-contracts>=0.1.0,<0.2',
   'openpyxl>=3.1',
   'pillow>=10',

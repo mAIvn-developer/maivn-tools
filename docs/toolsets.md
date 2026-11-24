@@ -80,8 +80,8 @@ Use this checklist when creating or reviewing a toolset:
 - **Output schemas are explicit.** Use `@tool_output(...)` for a stable result
   schema. Ordinary Pydantic return annotations are not inferred by the current SDK.
 - **Provider code stays generic.** Register application wrappers for different
-  defaults, result handling, or dependencies. Current `add_tool` and `add_toolset`
-  do not accept `ToolOverride` arguments.
+  defaults, result handling, or dependencies. `add_tool` and `add_toolset` take
+  no override objects; the SDK removed `ToolOverride` in maivn 3.0.
 
 For example, a search tool should favor compact summaries:
 
@@ -229,7 +229,7 @@ class RecordsToolSet:
 
 Use an explicit output decorator even for ordinary Pydantic return annotations.
 For a different application contract, decorate a wrapper function with
-`@tool_output(...)`. `ToolOverride` registration is not supported by the current SDK.
+`@tool_output(...)`. The SDK removed `ToolOverride` in maivn 3.0.
 
 ## Registration
 

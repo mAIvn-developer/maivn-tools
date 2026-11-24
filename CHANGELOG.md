@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-11-22
+
+### Removed
+- `MCPServerSpec.soft_error_retry` (and so on `MCPStdioServer` and `MCPHttpServer`). It never had an effect: nothing in maivn-tools read it, and the SDK never ran soft-error retries. The maivn 3.0 `MCPServer` refuses the field it fed, so the bridge could not build a server from a spec that set it. Passing it now raises a `TypeError` that says to remove the argument. Fields after `rate_limit_per_minute` move up one place, so a spec built with positional arguments past that point must switch to keywords.
+
+### Fixed
+- `MCPBridge.build()` builds real maivn 3.0 `MCPServer` instances; a test now builds them from every spec field.
+- The toolset guides no longer describe `ToolOverride`, which the SDK removed in maivn 3.0; they show the registration options that replace it.
+
 ## [2.2.1] - 2026-11-19
 
 ### Fixed

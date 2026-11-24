@@ -9,13 +9,42 @@ module does not require the ``maivn`` SDK to be installed.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import functools
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
+
+_Spec = TypeVar('_Spec', bound=type)
+
+# Spec fields removed because they never had an effect, with what to do instead.
+_REMOVED_SPEC_FIELDS = {
+    'soft_error_retry': (
+        'it never had an effect, and the maivn SDK MCPServer has no soft-error setting '
+        'since maivn 3.0; remove the argument'
+    ),
+}
+
+
+def _refuses_removed_fields(cls: _Spec) -> _Spec:
+    """Make a removed spec field fail with what to do instead, not a bare TypeError."""
+    init: Callable[..., None] = cls.__init__
+
+    @functools.wraps(init)
+    def checked_init(self: object, *args: Any, **kwargs: Any) -> None:
+        for name, hint in _REMOVED_SPEC_FIELDS.items():
+            if name in kwargs:
+                message = f'{cls.__name__} no longer accepts {name!r}: {hint}.'
+                raise TypeError(message)
+        init(self, *args, **kwargs)
+
+    cls.__init__ = checked_init
+    return cls
+
 
 # MARK: Specifications
 
 
+@_refuses_removed_fields
 @dataclass(frozen=True)
 class MCPServerSpec:
     """Base specification for an MCP server.
@@ -24,8 +53,8 @@ class MCPServerSpec:
         name: Logical name used in tool prefixes and audit logs.
         prefix: Optional tool-name prefix applied to discovered tools.
         default_args: Default arguments applied when invoking discovered tools.
-        rate_limit_per_minute: Optional rate-limit hint for the host.
-        soft_error_retry: Whether the host should retry soft errors silently.
+        rate_limit_per_minute: Calls allowed per minute; sent to the SDK as
+            ``max_calls_per_minute``.
         scopes: Documentation-only scopes the server declares.
     """
 
@@ -33,7 +62,6 @@ class MCPServerSpec:
     prefix: str | None = None
     default_args: dict[str, Any] = field(default_factory=dict)
     rate_limit_per_minute: int | None = None
-    soft_error_retry: bool = False
     scopes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -45,6 +73,7 @@ class MCPServerSpec:
             raise ValueError(message)
 
 
+@_refuses_removed_fields
 @dataclass(frozen=True)
 class MCPStdioServer(MCPServerSpec):
     """Specification for an MCP server launched as a subprocess via stdio."""
@@ -61,6 +90,7 @@ class MCPStdioServer(MCPServerSpec):
             raise ValueError(message)
 
 
+@_refuses_removed_fields
 @dataclass(frozen=True)
 class MCPHttpServer(MCPServerSpec):
     """Specification for an MCP server reached over HTTP."""
@@ -113,8 +143,6 @@ class MCPBridge:
                 kwargs['default_tool_args'] = dict(spec.default_args)
             if spec.rate_limit_per_minute is not None:
                 kwargs['max_calls_per_minute'] = spec.rate_limit_per_minute
-            if spec.soft_error_retry:
-                kwargs['soft_error_handling'] = {'enabled': True}
             if isinstance(spec, MCPStdioServer):
                 kwargs.update(
                     transport='stdio',

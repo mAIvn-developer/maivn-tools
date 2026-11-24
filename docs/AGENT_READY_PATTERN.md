@@ -129,16 +129,20 @@ short and operational, not verbose.
 
 ## 7. Keep provider toolsets generic
 
-Do not bake demo-specific behavior into provider toolsets. Use the SDK
-`ToolOverride` pattern for app-specific behavior:
+Do not bake demo-specific behavior into provider toolsets. Put
+app-specific behavior in the app:
 
-- direct tools: `agent.add_tool(..., override=ToolOverride(...))`
-- toolsets: `agent.add_toolset(toolset, overrides={"method_name": ToolOverride(...)})`
-- MCP servers: `MCPServer(..., tool_overrides={"raw_tool_name": ToolOverride(...)})`
+- direct tools: `agent.add_tool(fn, name=..., description=..., always_execute=...,
+  final_tool=...)`, or an app wrapper function that calls the provider method
+  with the app's defaults
+- toolsets: `agent.add_toolset(toolset, include=[...], exclude=[...])` to pick
+  methods; register a wrapper with `add_tool` where one method needs different
+  behavior
+- MCP servers: `MCPServer(..., default_tool_args=..., tool_defaults={"raw_tool_name": {...}})`
 
-Use overrides for the descriptions, default args, always-execute or
-final-tool behavior, dependencies, and renamed public tool names that belong
-to one app.
+Dependencies belong on the app's wrapper (`@depends_on_tool` and the other
+dependency decorators). The SDK removed `ToolOverride` and
+`MCPServer.tool_overrides` in maivn 3.0.
 
 ## 8. Demo prompts
 
