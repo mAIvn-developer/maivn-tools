@@ -10,6 +10,9 @@ and an HTTP runtime for the [mAIvn Python SDK](https://maivn.io).
 
 ## Install
 
+Tools 3.1.0 requires Python 3.11 or newer, mAIvn SDK 3.3.0 or later in
+the 3.x line and Pillow 13 or newer.
+
 ```bash
 pip install maivn-tools
 ```
@@ -26,6 +29,7 @@ than putting credentials in prompts, tool metadata, or source code.
 - [Permissions and dry runs](docs/permissions.md)
 - [Connector catalog](docs/index.md#connectors-by-category)
 
+Set `MAIVN_API_KEY` in the environment before constructing the agent below.
 The package exports more than 170 toolsets. Register only the tools and
 permissions needed for a workflow, and exclude destructive tools when the
 application does not need them.

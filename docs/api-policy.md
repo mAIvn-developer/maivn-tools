@@ -74,7 +74,7 @@ major bump.
 
 ## Python support
 
-The current package requires Python 3.10 or newer, as declared by
+Tools 3.1.0 requires Python 3.11 or newer, as declared by
 `requires-python` in `pyproject.toml`. That minimum is not evidence that every
 newer interpreter has been tested.
 
@@ -86,7 +86,7 @@ newer interpreter has been tested.
 
 ## Reporting incompatibilities
 
-If a release breaks an import that this policy promises is stable, file
-an issue at https://github.com/mAIvn-developer/maivn-tools/issues. The
-fix is to restore the symbol in a patch release and re-deprecate it if
-necessary.
+If a release breaks a stable import, email [hello@maivn.io](mailto:hello@maivn.io)
+with the import, package versions and a minimal reproduction. Remove secrets
+and customer data. For vulnerabilities, follow the
+[security reporting instructions](security.md#reporting-vulnerabilities).

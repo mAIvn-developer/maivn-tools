@@ -16,7 +16,7 @@ from maivn_contracts.artifacts import GeneratedFile, OrdinaryArtifactRef, Privat
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 from pydantic import TypeAdapter, ValidationError
 from pydantic_core import PydanticCustomError
-from typing_extensions import LiteralString
+from typing import LiteralString
 
 from ...core.metadata import AuthMode, ProviderCapability, ProviderMetadata
 from ...core.permissions import PermissionFlag, PermissionSet

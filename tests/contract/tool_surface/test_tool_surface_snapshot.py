@@ -105,16 +105,6 @@ def _clean_repr(value: object) -> str:
     return _ADDRESS.sub('', repr(value))
 
 
-def _stdlib_mro(mro: list[str]) -> list[str]:
-    """Show the 3.10 ``StrEnum`` backport as the 3.11+ standard class it stands in for."""
-    if 'maivn_tools._compat.StrEnum' not in mro:
-        return mro
-    shown = ['enum.StrEnum' if name == 'maivn_tools._compat.StrEnum' else name for name in mro]
-    if 'enum.ReprEnum' not in shown:
-        shown.insert(shown.index('enum.Enum'), 'enum.ReprEnum')
-    return shown
-
-
 def _is_type_form(value: object) -> bool:
     return typing.get_origin(value) is not None or type(value).__module__ in {
         'typing',
@@ -253,9 +243,7 @@ class _Recorder:
             return {'kind': 'external class', 'name': f'{cls.__module__}.{cls.__qualname__}'}
         entry: dict[str, object] = {
             'kind': 'class',
-            'mro': _stdlib_mro(
-                [self.display(base) for base in cls.__mro__[1:] if base is not object]
-            ),
+            'mro': [self.display(base) for base in cls.__mro__[1:] if base is not object],
             'abstract': inspect.isabstract(cls),
         }
         if issubclass(cls, enum.Enum):

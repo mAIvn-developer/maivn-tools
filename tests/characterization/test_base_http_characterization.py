@@ -13,11 +13,10 @@ import io
 import urllib.error
 import urllib.request
 from email.message import Message
-from typing import Any
+from typing import Any, Self
 from urllib.response import addinfourl
 
 import pytest
-from typing_extensions import Self
 
 from maivn_tools.auth import ApiKeyAuth, BearerTokenAuth, NoAuth
 from maivn_tools.runtime import (

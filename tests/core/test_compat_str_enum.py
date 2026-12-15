@@ -1,11 +1,10 @@
 # pyright: strict
-"""String enums behave the same on every supported interpreter (3.10 floor)."""
+"""String enums behave the same on every supported interpreter."""
 
 from __future__ import annotations
 
 import enum
 import json
-import sys
 from enum import auto
 from typing import Any, cast
 
@@ -68,8 +67,5 @@ def test_a_non_string_member_value_is_refused() -> None:
         StrEnum('_Bad', cast('Any', {'ONE': 1}))
 
 
-def test_the_standard_class_is_used_where_it_exists() -> None:
-    if sys.version_info >= (3, 11):
-        assert StrEnum is enum.StrEnum
-    else:
-        assert StrEnum.__module__ == 'maivn_tools._compat'
+def test_standard_string_enum_identity() -> None:
+    assert StrEnum is enum.StrEnum

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-13
+
+### Security
+
+- Tools 3.1.0 requires Pillow 13 or newer for image processing and SDK 3.3.0
+  or later in the 3.x line. Both packages require Python 3.11 or newer.
+
 ## [3.0.0] - 2026-11-22
 
 ### Removed

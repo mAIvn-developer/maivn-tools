@@ -19,8 +19,6 @@ where nothing compares them.
 
 from __future__ import annotations
 
-import json
-import sys
 from typing import TYPE_CHECKING, Any, cast
 
 from maivn import Agent, depends_on_tool, toolify, toolset
@@ -98,39 +96,6 @@ def _sdk_input_schemas(connector: Any) -> dict[str, dict[str, Any]]:
     """Return ``tool name -> input schema`` from the SDK's live ``add_toolset`` builder."""
     agent = Agent(name='schema-agreement', api_key='key')
     return {tool.name: tool.input_schema for tool in agent.add_toolset(connector)}
-
-
-def _comparable(schemas: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Strip what Python 3.10's ``get_type_hints`` adds to the SDK builder's schemas.
-
-    Before 3.11 the SDK builder reads ``T = None`` as ``Optional[T]`` and, through the
-    typing cache, may reorder the members of a union. Both are the same schema in
-    meaning, so on 3.10 the two branches are compared with ``null`` members dropped and
-    union members in a fixed order. From 3.11 the schemas are compared exactly.
-    """
-    if sys.version_info >= (3, 11):
-        return schemas
-    return {name: _canonical(schema) for name, schema in schemas.items()}
-
-
-def _canonical(value: Any) -> Any:
-    if isinstance(value, list):
-        return [_canonical(item) for item in cast('list[Any]', value)]
-    if not isinstance(value, dict):
-        return value
-    node = {key: _canonical(item) for key, item in cast('dict[str, Any]', value).items()}
-    options = node.get('anyOf')
-    if isinstance(options, list):
-        kept = sorted(
-            (option for option in cast('list[Any]', options) if option != {'type': 'null'}),
-            key=lambda option: json.dumps(option, sort_keys=True),
-        )
-        if len(kept) == 1 and isinstance(kept[0], dict):
-            del node['anyOf']
-            node.update(cast('dict[str, Any]', kept[0]))
-        else:
-            node['anyOf'] = kept
-    return node
 
 
 def _declares_a_type(schema: dict[str, Any]) -> bool:
@@ -223,9 +188,7 @@ def test_dependency_arguments_are_not_published_to_the_model() -> None:
 def test_backend_branch_matches_the_sdk_builder_for_every_annotation_shape() -> None:
     connector = AnnotationToolSet()
 
-    assert _comparable(_backend_input_schemas(connector)) == _comparable(
-        _sdk_input_schemas(AnnotationToolSet())
-    )
+    assert _backend_input_schemas(connector) == _sdk_input_schemas(AnnotationToolSet())
 
 
 def test_github_connector_parameters_publish_their_types() -> None:
@@ -242,9 +205,7 @@ def test_github_connector_leaves_untyped_only_what_the_sdk_leaves_untyped() -> N
     backend_schemas = _backend_input_schemas(GitHubToolSet(token='token'))
     sdk_schemas = _sdk_input_schemas(GitHubToolSet(token='token'))
 
-    assert _untyped_parameters(_comparable(backend_schemas)) == _untyped_parameters(
-        _comparable(sdk_schemas)
-    )
+    assert _untyped_parameters(backend_schemas) == _untyped_parameters(sdk_schemas)
 
 
 def test_backend_branch_matches_the_sdk_builder_across_the_github_connector() -> None:
@@ -252,7 +213,7 @@ def test_backend_branch_matches_the_sdk_builder_across_the_github_connector() ->
     sdk_schemas = _sdk_input_schemas(GitHubToolSet(token='token'))
 
     assert set(backend_schemas) == set(sdk_schemas)
-    assert _comparable(backend_schemas) == _comparable(sdk_schemas)
+    assert backend_schemas == sdk_schemas
 
 
 def test_slack_channel_input_publishes_all_three_accepted_shapes() -> None:
@@ -271,16 +232,16 @@ def test_slack_channel_input_publishes_all_three_accepted_shapes() -> None:
 
 
 def test_backend_branch_matches_the_sdk_builder_across_the_slack_connector() -> None:
-    assert _comparable(_backend_input_schemas(SlackToolSet(token='token'))) == _comparable(
-        _sdk_input_schemas(SlackToolSet(token='token'))
+    assert _backend_input_schemas(SlackToolSet(token='token')) == _sdk_input_schemas(
+        SlackToolSet(token='token')
     )
 
 
 def test_backend_branch_matches_the_sdk_builder_across_the_local_files_connector(
     tmp_path: Path,
 ) -> None:
-    assert _comparable(_backend_input_schemas(LocalFilesToolSet(root=tmp_path))) == _comparable(
-        _sdk_input_schemas(LocalFilesToolSet(root=tmp_path))
+    assert _backend_input_schemas(LocalFilesToolSet(root=tmp_path)) == _sdk_input_schemas(
+        LocalFilesToolSet(root=tmp_path)
     )
 
 

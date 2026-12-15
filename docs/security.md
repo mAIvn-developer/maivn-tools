@@ -72,7 +72,7 @@ maivn-tools[pdf]"`).
 
 ## Reporting vulnerabilities
 
-Email `security@maivn.io` with details. We will acknowledge within two
-business days and aim to publish a fix within thirty days.
-
-Do **not** open public issues for unpatched vulnerabilities.
+Email [hello@maivn.io](mailto:hello@maivn.io?subject=Security) with **Security**
+in the subject line. Include the affected version and a redacted description.
+Keep credentials, customer data and details of unpatched vulnerabilities out
+of public issues. See the [security reporting instructions](https://developer.maivn.io/legal/security).

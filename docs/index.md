@@ -2,9 +2,8 @@
 
 **Give your agents real-world reach.** `maivn-tools` is the official
 connector layer for the [mAIvn Python SDK](https://maivn.io): it turns
-external services (Gmail, Slack, GitHub, Stripe, Postgres, and 170+
-more) into tools an `Agent` or `Swarm` can call, with one line of
-registration each. Bring an API of your own, and the generic adapters
+services such as Gmail, Slack, GitHub, Stripe and Postgres into tools
+an `Agent` or `Swarm` can call. Bring an API of your own, and the generic adapters
 expose it the same way.
 
 > [!warning]
@@ -15,6 +14,8 @@ expose it the same way.
 > may change between releases. Test against your own provider accounts before
 > relying on any connector in production, and please
 > [report issues](https://github.com/mAIvn-developer/maivn-tools/issues).
+> For security concerns, use the
+> [private reporting process](security.md#reporting-vulnerabilities).
 
 It ships in three parts:
 
@@ -41,7 +42,7 @@ pip install maivn-tools
 
 `maivn-tools` depends on `maivn` directly, so a single install command
 gives you the SDK and connector code. Optional drivers and provider credentials
-are still required for the connectors that use them. Python 3.10+ is required. The package is **not**
+are still required for the connectors that use them. Python 3.11 or newer is required. The package is **not**
 exposed as a `maivn[tools]` extra; doing so creates circular
 release-time coupling between the SDK and the add-on, which is why
 `maivn[studio]` was retired in 0.3.0 as well.
@@ -191,7 +192,7 @@ accounts, and please report any discrepancies.
 
 ## License
 
-Apache-2.0. See [`LICENSE`](https://github.com/mAIvn-developer/maivn-tools/blob/master/LICENSE).
+Apache-2.0. See the `LICENSE` file distributed with `maivn-tools`.
 
 - [Files from custom toolsets](custom-files.md): generic attachment custody and optional custom editable sources.
 

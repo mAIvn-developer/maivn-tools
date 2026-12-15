@@ -6,7 +6,7 @@ it does not call a model, start services or contact a paid provider.
 
 From `libraries/maivn-tools`, with the component's development dependencies available:
 
-```powershell
+```shell
 uv run python -m evals.artifact_quality --output-dir ../../.maivn-logs/agents/artifact-quality/benchmark
 ```
 
@@ -116,7 +116,7 @@ its quality, and it does not require a universal aesthetic score.
 
 Focused regression checks:
 
-```powershell
+```shell
 uv run pytest tests/evals/test_artifact_quality.py -q
 ```
 

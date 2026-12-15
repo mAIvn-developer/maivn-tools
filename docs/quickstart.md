@@ -1,14 +1,8 @@
 # Quickstart
 
-Most agents are only as useful as the systems they can touch. This page
-is the shortest path from `pip install` to an `Agent` that can actually
-call a live HTTP API — no per-provider glue, no custom runtime. You
-describe a few endpoints, register them, and the agent treats each one
-as a tool it can invoke.
-
-By the end you will have configured a generic HTTP connector, registered
-it on an `Agent`, called a tool directly, and reused the same connector
-on a `Swarm`.
+Register a status API on an `Agent`, call a tool directly and reuse the
+connector on a `Swarm`. This example uses a mock transport and placeholder
+credentials. It makes no network requests and needs no live keys.
 
 ## Install
 
@@ -40,12 +34,18 @@ from maivn_tools import (
     register_connector,
 )
 
+from maivn_tools.testing import MockTransport, json_response
+
+transport = MockTransport()
+transport.enqueue(json_response({"id": "inc-123", "status": "open"}))
+
 connector = GenericHttpConnector(
+    transport=transport,
     metadata=ProviderMetadata(
         name="status_api",
         display_name="Status API",
         version="0.1.0",
-        description="Read-only status endpoints.",
+        description="Read and acknowledge incidents.",
         auth_modes=(AuthMode("bearer"),),
     ),
     base_url="https://status.example.com",
@@ -75,7 +75,7 @@ connector = GenericHttpConnector(
     ],
 )
 
-agent = Agent(name="status-agent", model="auto")
+agent = Agent(name="status-agent", model="auto", api_key="offline-example")
 register_connector(agent, connector)
 ```
 
@@ -90,7 +90,7 @@ provider model id. The SDK accepts these tier values:
 
 | Tier | Use it for |
 | --- | --- |
-| `"auto"` | Recommended default. Let the SDK pick the cheapest tier that meets the task. |
+| `"auto"` | Use the platform’s automatic model selection. |
 | `"fast"` | Latency-sensitive, low-complexity work. |
 | `"balanced"` | Steady mid-tier choice when you want a single tier for everything. |
 | `"max"` | Higher-capability routing. |
@@ -108,6 +108,7 @@ parameters:
 ```python
 incident = connector.tools()[0]  # get_incident
 result = incident(incident_id="inc-123")
+assert result == {"id": "inc-123", "status": "open"}
 ```
 
 ## Use with a Swarm
@@ -121,6 +122,11 @@ from maivn import Swarm
 swarm = Swarm(name="ops", agents=[agent])
 register_connector(swarm, connector)
 ```
+
+To connect to your own service, remove `transport=transport`, supply your
+real base URL and load the bearer token from a secret manager. Remove
+`api_key="offline-example"` and set `MAIVN_API_KEY` before invoking a model.
+Only register the write endpoint if your application needs it.
 
 ## Where to go next
 
