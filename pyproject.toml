@@ -15,7 +15,7 @@ requires-python = '>=3.11'
 license = 'Apache-2.0'
 license-files = ['LICENSE', 'NOTICE']
 dependencies = [
-  'maivn>=3.3.0,<4',
+  'maivn>=3.4.0,<4',
   'maivn-contracts>=0.1.0,<0.2',
   'openpyxl>=3.1',
   'pillow>=13.0.0',
@@ -30,6 +30,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+sqs = ['boto3>=1.35,<2']
 postgres = ['psycopg[binary]>=3.1']
 pdf = ['pypdf>=6.19.0', 'reportlab>=4.2']
 docx = ['python-docx>=1.0']
@@ -37,6 +38,7 @@ workbooks = ['openpyxl>=3.1']
 presentations = ['python-pptx>=1.0']
 html = []
 all = [
+  'boto3>=1.35,<2',
   'psycopg[binary]>=3.1',
   'pypdf>=6.19.0',
   'python-docx>=1.0',
@@ -55,6 +57,7 @@ all = [
 # mirror the extras above.
 dev = [
   'basedpyright',
+  'boto3>=1.35,<2',
   'psycopg[binary]>=3.1',
   'pypdf>=6.19.0',
   'pytest',

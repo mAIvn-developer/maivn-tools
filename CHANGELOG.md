@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-16
+
+### Added
+
+- Connect email, file, calendar, feed, ticket, approval and queue sources
+  to project triggers. Each connection keeps its own sign-in and sync state.
+- Check the sender of incoming mail and reject messages sent to a different
+  configured inbox.
+
+### Changed
+
+- The trigger connectors require mAIvn SDK 3.4.0 or later in the 3.x series.
+
 ## [3.1.0] - 2026-12-13
 
 ### Security
