@@ -33,14 +33,16 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlencode
 
 from ..runtime.errors import ProviderError
-from ..runtime.http import HttpClient, HttpResponse, HttpTransport
 from ..runtime.retries import RetryPolicy
 from .oauth import OAuth2Token
 from ..runtime._payloads import require, without_none
+
+if TYPE_CHECKING:
+    from ..runtime.http import HttpClient, HttpResponse, HttpTransport
 
 
 @dataclass(frozen=True)
@@ -139,6 +141,11 @@ class OAuth2Flow:
         self._client_secret = client_secret
         self._endpoints = endpoints
         self._token_auth_style = token_auth_style
+        # Imported here, not at module level: ``runtime.http`` imports ``auth.base``,
+        # so a module-level import would make the two packages depend on which of
+        # them a program imports first.
+        from ..runtime.http import HttpClient  # noqa: PLC0415
+
         self._http = HttpClient(transport=transport)
         # A single-use authorization code must never be sent twice.
         self._http_once = HttpClient(transport=transport, retry=RetryPolicy(max_attempts=1))

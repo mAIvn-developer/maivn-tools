@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-21
+
+### Changed
+
+- Package root exports load lazily on first attribute access and accept only plain export names.
+
+### Fixed
+
+- Built-in OAuth sign-in descriptors resolve on first lookup without requiring an eager package import.
+
 ## [3.2.0] - 2026-12-16
 
 ### Added

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib import import_module
 
 from .oauth_flow import OAuth2EndpointConfig
 
@@ -40,6 +41,11 @@ class OAuth2ConnectorDescriptor:
 
 
 _DESCRIPTORS: dict[str, OAuth2ConnectorDescriptor] = {}
+# A built-in connector registers its descriptor when its module is imported. Nothing
+# imports every connector up front, so a lookup loads the one module it needs.
+_BUILT_IN_DESCRIPTOR_MODULES = {
+    'gmail': 'maivn_tools.connectors.google_workspace.oauth',
+}
 
 
 def register_oauth_connector_descriptor(
@@ -57,7 +63,13 @@ def get_oauth_connector_descriptor(
     connector_id: str,
 ) -> OAuth2ConnectorDescriptor | None:
     """Return the registered descriptor for ``connector_id`` when present."""
-    return _DESCRIPTORS.get(connector_id)
+    descriptor = _DESCRIPTORS.get(connector_id)
+    if descriptor is None:
+        module = _BUILT_IN_DESCRIPTOR_MODULES.get(connector_id)
+        if module is not None:
+            import_module(module)
+            descriptor = _DESCRIPTORS.get(connector_id)
+    return descriptor
 
 
 __all__ = [
