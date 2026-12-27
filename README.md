@@ -1,12 +1,10 @@
 # maivn-tools
 
-`maivn-tools` provides connector toolsets, generic API adapters, file helpers,
-and an HTTP runtime for the [mAIvn Python SDK](https://maivn.io).
+Ready-made tools for [mAIvn](https://github.com/mAIvn-developer/maivn) agents: more than 170 toolsets for the services you already use, plus files, web APIs and your own connectors.
 
-> **Pre-release software.** Most provider connectors are covered by offline
-> contract tests but have not yet been exercised end to end against live
-> provider accounts. Test the exact operations and permissions you plan to use
-> before relying on a connector with production data.
+[Quickstart](docs/quickstart.md) · [Find a connector](docs/index.md#connectors-by-category) · [Permissions and dry runs](docs/permissions.md) · [Write your own](docs/toolsets.md)
+
+> **Test before you rely on it.** Most connectors are covered by offline tests and have not all been run against live provider accounts. Try the exact operations and permissions you plan to use before you connect production data.
 
 ## Install
 

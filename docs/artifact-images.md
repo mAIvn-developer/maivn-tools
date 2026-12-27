@@ -34,21 +34,16 @@ files and encrypted editable sources through Vault, then returns canonical
 private references. Set `custody='ordinary'` explicitly for ordinary outputs.
 
 The core `maivn-tools` package accepts an application implementation of
-`maivn_tools.connectors.images.ImageGenerator`; it does not install Brain or
+`maivn_tools.connectors.images.ImageGenerator`; it does not install
 provider clients. An implementation receives the canonical image intent and
-local reference bytes and returns `ImageProviderBatch`. Applications that
-already use Brain can install `maivn-brain` separately and reuse its routing:
+local reference bytes and returns `ImageProviderBatch`:
 
 ```python
 from maivn import Agent, Client, SystemToolsConfig
-from maivn_tools import DocumentsToolSet, ImagesToolSet, RoutedImageGenerator
+from maivn_tools import DocumentsToolSet, ImagesToolSet
 
-# Application configuration: a trusted Brain catalog snapshot and configured
-# provider adapters keyed by catalog key. Credentials stay in those adapters.
-generator = RoutedImageGenerator(
-    catalog=trusted_catalog_snapshot,
-    providers=configured_image_providers,
-)
+# Your own ImageGenerator implementation. Provider credentials stay inside it.
+generator = MyImageGenerator()
 images = ImagesToolSet(output_dir / 'images', generator=generator)
 client = Client(api_key=maivn_api_key)
 agent = Agent(
@@ -80,8 +75,7 @@ or PPTX toolsets. Private images make the enclosing artifact private before
 rendering or source export. Images and outputs are bounded and normalized;
 provider error details, inline bytes, and local paths do not appear in private
 tool outcomes. Provider routing and credentials are application configuration,
-not model arguments. The Brain adapter retains the existing router's retryable
-fallback and terminal safety-refusal behavior.
+not model arguments.
 
 To continue on a fresh host, retrieve the exact authorized source and restore
 an image handle, then call `edit_source` through the registered toolset:
@@ -107,7 +101,7 @@ messages and tool argument strings still travel through the data plane.
 These APIs require the matching server source/revision and Vault intake
 configuration and migrations. They do not enable hosted private image
 generation in the data plane. This implementation has deterministic provider,
-real Brain routing/fallback, source restoration, and private intake contract
+routing and fallback, source restoration, and private intake contract
 tests. Live ordinary SDK verification generated an image with `openai/gpt-image-2`,
 restored its server-held source on a fresh host, and edited it through configured
 provider fallback. Both immutable image revisions remained downloadable. The
