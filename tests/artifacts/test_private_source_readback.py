@@ -286,11 +286,6 @@ def test_private_missing_composition_has_actionable_value_free_feedback(
         )
     )
     assert outcome is not None and outcome.status == 'error'
-    if not private:
-        assert outcome.error.code == 'sdk_composition_reference_error'
-        assert 'compose_artifact' in outcome.error.message
-        assert 'synthetic-private@example.com' in outcome.error.message
-        return
     assert outcome.error.code == 'sdk_composition_reference_error'
     assert 'compose_artifact' in outcome.error.message
     assert 'synthetic-private@example.com' not in outcome.model_dump_json()

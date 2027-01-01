@@ -94,9 +94,9 @@ handle = fresh_images.resume_private_artifact(private_ref, source=source)
 For ordinary images use `client.artifacts.download_source` and
 `resume_artifact` on an ordinary toolset. Source packages preserve the image,
 generation intent, and edit inputs. Private packages are encrypted in Vault;
-the local output directory remains application-owned private storage. Sensitive
-prompt values must use the SDK's private placeholder resolution: ordinary
-messages and tool argument strings still travel through the data plane.
+the local output directory remains application-owned private storage. Declare
+sensitive prompt values as private in the SDK. Ordinary messages and tool
+arguments still go to the platform.
 
 These APIs require the matching server source/revision and Vault intake
 configuration and migrations. They do not enable hosted private image
@@ -250,11 +250,10 @@ ordinary intake. The source transport and revision database migrations must be
 installed on the server before deploying clients that publish editable sources.
 
 
-Private source readback through registered SDK toolsets returns opaque placeholders
-for source text, filenames, custom selectors, table values, and spreadsheet cells.
-The model can pass these placeholders back to the same workspace during the
-invocation; the SDK restores their original values locally. The mapping stays in
-the SDK process and cannot be reused across workspaces or later invocations.
+When a registered SDK toolset reads private sources, the model cannot see
+the source text, filenames, custom selectors, table values or spreadsheet cells.
+The workspace can still use those values during the current invocation.
+That access does not carry over to another workspace or a later invocation.
 Fresh private source restoration returns a handle with an opaque filename, so
 applications can give that handle to the next agent without exposing the original
 filename. Rendering retains the original filename inside private custody. This

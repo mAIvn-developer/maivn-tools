@@ -42,6 +42,13 @@ agent = Agent(name="Custom exports", client=client)
 agent.add_toolset(ExportTools(Path("outputs"), private=True))
 ```
 
+Private projects block ordinary tool files and source archives by default.
+Use `private=True` in the example above, or pass `custody="vault_private"` to
+`generated_file` for a file that might contain private information. A project
+admin can review an exception for ordinary storage in **Resources**. That
+doesn’t override a private run or a tool that depends on private data.
+A file requiring private storage is refused if the vault is unavailable.
+
 The `GeneratedFile` return annotation declares automatic intake. Actual
 `GeneratedFile` and `GeneratedFiles` objects also enter custody intake when a
 return annotation is omitted; missing authorization fails without publishing

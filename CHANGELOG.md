@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-30
+
+### Documentation
+
+- The file guides explain how to return images and keep generated files
+  private, including what happens when the vault is unavailable.
+  This release changes documentation only.
+
 ## [3.2.1] - 2026-12-21
 
 ### Changed
